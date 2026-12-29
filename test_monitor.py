@@ -411,6 +411,25 @@ class Integration(unittest.TestCase):
         self.assertEqual(w.specs.packet.text(), "—")
         self.assertIsNone(w.files.worker)
 
+    def test_verify_external_in_store(self):
+        from store import Part
+        from test_local_check import fixture
+
+        page = self.w.store
+        self.w.tabs.setCurrentWidget(page)
+        root = self.root.resolve()
+        fixture(root)
+        with patch.object(Part, "settled", return_value=False):
+            page.set_sources([root])
+            self.wait_for(lambda: not page.worker and not page.art.job)
+            self.assertFalse(page.ready)
+            self.assertIn("Нужна сверка", page.view.topLevelItem(0).text(5))
+            page.verify.click()
+            self.wait_for(lambda: not page.worker)
+            self.assertEqual(len(page.ready), 1)
+            self.assertEqual(page.view.topLevelItem(0).text(5), "Проверено")
+            self.assertTrue(page.toggle.isEnabled())
+
     def test_store_page(self):
         from store import StoreServer
         from test_store import make_game

@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 
 import usb_install as usb
 from appearance import label
+from local_check import Checks
 from review import tree
 from store import Package
 
@@ -38,16 +39,26 @@ def size(n):
 class Work(QThread):
     progress = Signal(object, object, str)
 
-    def __init__(self, source=None, extras=None, volume=None, groups=None):
+    def __init__(self, source=None, extras=None, volume=None, groups=None, data=None):
         super().__init__()
         self.source, self.extras = source, extras
+        self.data = data
         self.volume, self.groups = volume, groups
         self.error = ""
         self.result = None
 
     def run(self):
         try:
+            checks = Checks(self.data) if self.data else None
             if self.volume:
+                if checks and any(
+                    checks.result(entry.part) in ("Изменён", "Ошибка")
+                    for g in self.groups
+                    for entry in g.files
+                ):
+                    raise ValueError(
+                        "Есть файлы, не прошедшие сверку. Проверь игру в магазине."
+                    )
                 self.result = usb.install(
                     self.volume,
                     self.groups,
@@ -55,7 +66,11 @@ class Work(QThread):
                     self.isInterruptionRequested,
                 )
             else:
-                plan = usb.plan(self.source, self.extras) if self.source else ([], [])
+                plan = (
+                    usb.plan(self.source, self.extras, checks)
+                    if self.source
+                    else ([], [])
+                )
                 self.result = (*plan, usb.volumes())
         except ERRORS as exc:
             self.error = str(exc)
@@ -167,6 +182,14 @@ class UsbWindow(QDialog):
             elif key and not any(g.key == key for g in self.store.ready):
                 self.source.setCurrentIndex(-1)
             self.source.blockSignals(False)
+            blocked = (
+                self.source.currentIndex() < 0 and key and key in self.store.states
+            )
+            self.source.setPlaceholderText("Выбери готовую игру или открой папку")
+            if blocked:
+                self.source.setPlaceholderText(
+                    self.store.states[key][0] + " · выбери другую игру или папку"
+                )
             self.refresh()
         self.show()
         self.raise_()
@@ -224,6 +247,7 @@ class UsbWindow(QDialog):
         self.cancel.setEnabled(value)
 
     def run_job(self, job):
+        job.data = self.store.settings.parent
         self.worker = job
         self.busy(True)
         job.progress.connect(self.progress)

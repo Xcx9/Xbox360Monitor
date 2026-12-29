@@ -103,9 +103,26 @@ class Package:
         # any container contains non-hex characters such as a language tag.
         return bool(re.fullmatch("[0-9A-F]{20,37}", self.container))
 
-    def ready_to_serve(self):
+    def readiness(self):
         cutoff = time.time_ns() - 45_000_000_000
-        return all(part.settled(cutoff) for part in self.parts)
+        for part in self.parts:
+            if part.identity[2] > cutoff:
+                return (
+                    "Ожидание",
+                    f"{part.path.name} недавно изменён. Повторная проверка через 45 секунд без изменений.",
+                )
+            if not part.settled(cutoff):
+                return (
+                    "Нужна сверка",
+                    f"{part.path.name}: файл недоступен или есть незаписанные участки. Нажми «Проверить», чтобы сверить с .torrent.",
+                )
+        return (
+            "Готово",
+            "Размеры и состав в порядке. Для сверки по .torrent нажми «Проверить».",
+        )
+
+    def ready_to_serve(self):
+        return self.readiness()[0] == "Готово"
 
 
 def package(header):

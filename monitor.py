@@ -904,6 +904,7 @@ class Window(QWidget):
             return
         self.store.art.closing = False
         if self.store.worker:
+            self.store.worker.requestInterruption()
             self.store.worker.finished.connect(self.close)
             event.ignore()
             return

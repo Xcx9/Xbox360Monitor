@@ -204,7 +204,7 @@ def candidates(root):
             yield path / name
 
 
-def plan(source, extras=None):
+def plan(source, extras=None, checks=None):
     """Use a selected catalog entry or a user-selected folder; never infer type from an extension."""
     groups = []
     skipped = []
@@ -234,6 +234,9 @@ def plan(source, extras=None):
         files = (
             extras if extras is not None else (p for d in roots for p in candidates(d))
         )
+        result = checks.status(chosen) if checks else None
+        if result and result[0] != "Проверено":
+            raise ValueError(result[1])
         base = game_group(chosen)
         groups.append(base)
         media[base.title] = {base.media}
@@ -260,14 +263,18 @@ def plan(source, extras=None):
                 raise ValueError("другой Title ID")
             if kind == 0x7000 and not chosen:
                 g = package(path)
-                if not g.ready_to_serve():
-                    raise ValueError("загрузка не завершена")
+                result = (checks.status(g) if checks else None) or g.readiness()
+                if result[0] not in ("Готово", "Проверено"):
+                    raise ValueError(result[1])
                 group = game_group(g)
                 groups.append(group)
                 media.setdefault(title, set()).add(mid)
             elif kind in KINDS:
-                if extras is None and not part.settled():
-                    raise ValueError("файл ещё загружается")
+                state = checks.result(part) if checks else None
+                if state and state != "Проверено":
+                    raise ValueError("файл изменился или не прошёл сверку")
+                if extras is None and state is None and not part.settled():
+                    raise ValueError("нужна сверка файла")
                 others.append((part, title, kind, mid))
                 if kind == 0xD0000:
                     media.setdefault(title, set()).add(mid)
