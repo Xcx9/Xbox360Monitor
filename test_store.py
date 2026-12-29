@@ -44,7 +44,7 @@ class StoreTests(unittest.TestCase):
         items, errors = scan([self.root, self.header.parent])
         self.assertFalse(errors)
         self.assertEqual(len(items), 1)
-        self.assertEqual(items[0].parts[-1].path, self.header)
+        self.assertEqual(items[0].parts[-1].path, self.header.resolve())
         self.assertEqual(items[0].size, 45056 + 768000)
         self.part.rename(self.part.with_name("Data0001"))
         games, errors = scan([self.root])

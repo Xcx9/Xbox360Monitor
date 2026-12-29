@@ -57,8 +57,14 @@ class DownloadTests(unittest.TestCase):
         params.ti = lt.torrent_info(self.raw)
         params.flags &= ~(lt.torrent_flags.auto_managed | lt.torrent_flags.paused)
         self.seed_handle = self.seed_session.add_torrent(params)
+        self.addCleanup(self.stop_seeding)
         self.wait(lambda: self.seed_handle.status().is_seeding)
         return ("127.0.0.1", self.seed_session.listen_port())
+
+    def stop_seeding(self):
+        # Windows won't remove the temporary folder while the peer holds it open.
+        self.seed_session.remove_torrent(self.seed_handle)
+        self.seed_handle = self.seed_session = None
 
     def wait(self, condition):
         end = time.monotonic() + 12

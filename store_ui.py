@@ -225,7 +225,7 @@ class Store(QWidget):
                     isinstance(s, str) and Path(s).is_absolute() for s in roots
                 ):
                     raise ValueError()
-                self.roots = [Path(s) for s in roots]
+                self.roots = [Path(s).resolve() for s in roots]
             except (OSError, ValueError):
                 self.notice.setText("Не удалось прочитать список папок магазина.")
                 self.auto_start = False
@@ -244,6 +244,7 @@ class Store(QWidget):
         if self.worker or self.server:
             return
         try:
+            paths = list(dict.fromkeys(Path(p).resolve() for p in paths))
             self.settings.parent.mkdir(exist_ok=True, parents=True)
             out = QSaveFile(str(self.settings))
             body = json.dumps([str(p) for p in paths], ensure_ascii=False).encode(

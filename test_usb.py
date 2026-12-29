@@ -40,7 +40,7 @@ class UsbInstallTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(tmp.name).resolve()
         self.source = self.root / "Example"
         self.header, self.part = make_game(self.source)
         data = bytearray(self.header.read_bytes())
