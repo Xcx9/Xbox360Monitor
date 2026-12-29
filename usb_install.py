@@ -1,0 +1,562 @@
+"""Plan Xbox 360 USB layouts from package headers. Never overwrite a destination."""
+
+import ctypes
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from uuid import uuid4
+
+from store import CONTAINER, Package, Part, package
+from XboxTemp import TITLES
+
+CONTENT = Path("Content/0000000000000000")
+GAMES = Path("Content/GAMES_FREEBOT")
+FAT_LIMIT = 2**32 - 1
+BLOCK = 2 * 1024 * 1024
+RESERVE = 64 * 1024 * 1024
+KINDS = {0x00000002: "DLC", 0x000B0000: "Обновление", 0x000D0000: "Аркада XBLA"}
+BAD_TITLES = {"00000000", "FFFFFFFF", "FFFE07D1"}
+
+
+@dataclass(frozen=True)
+class Volume:
+    root: Path
+    device: int
+    uuid: str
+    model: str
+
+    def check(self):
+        if (
+            not self.root.is_mount()
+            or self.root.resolve() != self.root
+            or self.root.stat().st_dev != self.device
+            or (os.name != "nt" and os.statvfs(self.root).f_flag & os.ST_RDONLY)
+        ):
+            raise ValueError("USB-диск отключён, сменился или защищён от записи.")
+
+        if os.name == "nt":
+            from win_usb import serial
+
+            if serial(self.root) != self.uuid:
+                raise ValueError("Диск сменился.")
+
+
+def volumes():
+    if os.name == "nt":
+        from win_usb import disks
+
+        return [
+            Volume(root, device, uuid, model)
+            for root, device, uuid, model in disks()
+            if any((root / p).is_dir() for p in (GAMES, CONTENT))
+        ]
+
+    data = json.loads(
+        subprocess.check_output(
+            [
+                "lsblk",
+                "--json",
+                "-o",
+                "NAME,TRAN,MODEL,UUID,FSTYPE,FSVER,RO,MAJ:MIN,MOUNTPOINT",
+            ],
+            timeout=5,
+            text=True,
+        )
+    )
+    found = []
+    for disk in data["blockdevices"]:
+        if disk["tran"] != "usb" or disk["ro"]:
+            continue
+        for item in [disk, *disk.get("children", [])]:
+            if (
+                item["fstype"] != "vfat"
+                or item["fsver"] != "FAT32"
+                or item["ro"]
+                or not item["mountpoint"]
+                or not item["uuid"]
+            ):
+                continue
+            root = Path(item["mountpoint"])
+            major, minor = map(int, item["maj:min"].split(":"))
+            vol = Volume(
+                root,
+                os.makedev(major, minor),
+                item["uuid"],
+                disk["model"] or disk["name"],
+            )
+            try:
+                vol.check()
+                if any((root / p).is_dir() for p in (GAMES, CONTENT)) and os.access(
+                    root, os.W_OK
+                ):
+                    found.append(vol)
+            except (OSError, ValueError):
+                continue
+    return found
+
+
+@dataclass(frozen=True)
+class Entry:
+    part: Part
+    target: Path
+
+
+@dataclass(frozen=True)
+class Group:
+    title: str
+    kind: str
+    files: tuple
+    key: str = ""
+    media: str = ""
+
+    @property
+    def size(self):
+        return sum(f.part.size for f in self.files)
+
+    @property
+    def name(self):
+        return TITLES.get(self.title, self.title)
+
+
+def metadata(part):
+    with part.open() as stream:
+        raw = stream.read(0x410)
+    if len(raw) < 0x410 or raw[:4] not in (b"LIVE", b"PIRS"):
+        raise ValueError("нет заголовка Xbox LIVE/PIRS")
+    title = raw[0x360:0x364].hex().upper()
+    if title in BAD_TITLES or title.startswith("FFFE"):
+        raise ValueError("системный или неизвестный Title ID")
+    kind = int.from_bytes(raw[0x344:0x348], "big")
+    media = raw[0x354:0x358].hex().upper()
+    if kind in KINDS:
+        header_size = int.from_bytes(raw[0x340:0x344], "big")
+        payload = int.from_bytes(raw[0x34C:0x354], "big")
+        if (
+            header_size < len(raw)
+            or not payload
+            or ((header_size + 4095) // 4096) * 4096 + payload != part.size
+        ):
+            raise ValueError("размер не совпадает с заголовком")
+    return title, kind, media
+
+
+def game_group(game):
+    header = game.parts[-1]
+    title, kind, media = metadata(header)
+    if kind != 0x7000 or title != game.title_id or package(header.path) != game:
+        raise ValueError("комплект игры изменился")
+    folder = GAMES / title / "00007000"
+    data = folder / (game.container + ".data")
+    files = [Entry(p, data / f"Data{i:04d}") for i, p in enumerate(game.parts[:-1])]
+    files.append(Entry(header, folder / game.container))
+    return Group(title, "Игра GOD", tuple(files), game.key, media)
+
+
+def safe_name(name):
+    if (
+        not 1 <= len(name) <= 42
+        or (os.name == "nt" and os.path.isreserved(name))
+        or name.endswith((".", " "))
+        or name.startswith(".")
+        or re.search(r'[\x00-\x1f<>:"/\\|?*]', name)
+    ):
+        raise ValueError("неподходящее имя файла")
+
+
+def content_group(part, title, kind, media, known):
+    name = part.path.name
+    safe_name(name)
+    if kind == 0xB0000:
+        if name.upper().startswith("TU_"):
+            raise ValueError("старый TU для Hdd1/Cache, на USB не устанавливается")
+        if not re.fullmatch("tu[0-9a-f]{8}_[0-9a-f]{8}", name, re.IGNORECASE):
+            raise ValueError("неизвестное имя обновления")
+        if media in ("00000000", "FFFFFFFF") or (
+            known.get(title) and media not in known[title]
+        ):
+            raise ValueError(f"Media ID {media} не совпадает с игрой")
+    target = CONTENT / title / f"{kind:08X}" / name
+    return Group(title, KINDS[kind], (Entry(part, target),), media=media)
+
+
+def candidates(root):
+    count = 0
+    for folder, dirs, files in os.walk(root):
+        path = Path(folder)
+        dirs[:] = [
+            d for d in dirs if not d.startswith(".") and not d.lower().endswith(".data")
+        ]
+        if len(path.relative_to(root).parts) >= 7:
+            dirs.clear()
+        for name in sorted(files):
+            if name.startswith("."):
+                continue
+            count += 1
+            if count > 5000:
+                raise ValueError("Много файлов. Выбери папку конкретной игры.")
+            yield path / name
+
+
+def plan(source, extras=None):
+    """Use a selected catalog entry or a user-selected folder; never infer type from an extension."""
+    groups = []
+    skipped = []
+    media = {}
+    others = []
+    chosen = source if isinstance(source, Package) else None
+    if chosen:
+        folder = chosen.parts[-1].path.parents[1]
+        roots = [folder]
+        if extras is None:
+            for d in folder.parent.iterdir():
+                if (
+                    d.is_dir()
+                    and not d.is_symlink()
+                    and d.name.casefold()
+                    in (
+                        "title update",
+                        "title updates",
+                        "tu",
+                        "updates",
+                        "dlc",
+                        "00000002",
+                        "000b0000",
+                    )
+                ):
+                    roots.append(d)
+        files = (
+            extras if extras is not None else (p for d in roots for p in candidates(d))
+        )
+        base = game_group(chosen)
+        groups.append(base)
+        media[base.title] = {base.media}
+    else:
+        folder = Path(source).resolve()
+        if not folder.is_dir() or any(
+            re.fullmatch(r"\.xm-[a-f0-9]{40,64}", s) for s in folder.parts
+        ):
+            raise ValueError("Выбери папку готовой игры или игру из магазина.")
+        files = candidates(folder)
+    for path in files:
+        if (
+            chosen
+            and path.parent == chosen.parts[-1].path.parent
+            and path == chosen.parts[-1].path
+        ):
+            continue
+        try:
+            if path.resolve() != path:
+                raise ValueError("ссылка")
+            part = Part.from_path(path, FAT_LIMIT)
+            title, kind, mid = metadata(part)
+            if chosen and title != chosen.title_id:
+                raise ValueError("другой Title ID")
+            if kind == 0x7000 and not chosen:
+                g = package(path)
+                if not g.ready_to_serve():
+                    raise ValueError("загрузка не завершена")
+                group = game_group(g)
+                groups.append(group)
+                media.setdefault(title, set()).add(mid)
+            elif kind in KINDS:
+                if extras is None and not part.settled():
+                    raise ValueError("файл ещё загружается")
+                others.append((part, title, kind, mid))
+                if kind == 0xD0000:
+                    media.setdefault(title, set()).add(mid)
+            else:
+                raise ValueError(f"тип {kind:08X} пропущен")
+        except (ValueError, OSError) as exc:
+            skipped.append(f"{path.name} — {exc}")
+    for part, title, kind, mid in others:
+        try:
+            groups.append(content_group(part, title, kind, mid, media))
+        except ValueError as exc:
+            skipped.append(f"{part.path.name} — {exc}")
+    return sorted(
+        groups,
+        key=lambda g: (g.name, g.kind != "Игра GOD", g.kind, str(g.files[-1].target)),
+    ), skipped
+
+
+def check_path(volume, target):
+    # Paths must be derived exclusively from allowed Xbox content types.
+    base, title, kind, *tail = target.parts[1:]
+    if (
+        target.parts[0] != "Content"
+        or not re.fullmatch("[0-9A-F]{8}", title)
+        or title in BAD_TITLES
+        or title.startswith("FFFE")
+    ):
+        raise ValueError("Недопустимый путь на USB")
+    if base == "GAMES_FREEBOT" and kind == "00007000":
+        valid = (len(tail) == 1 and CONTAINER.fullmatch(tail[0])) or (
+            len(tail) == 2
+            and tail[0].endswith(".data")
+            and CONTAINER.fullmatch(tail[0][:-5])
+            and re.fullmatch("Data[0-9]{4}", tail[1])
+        )
+    else:
+        valid = (
+            base == "0000000000000000"
+            and kind in ("00000002", "000B0000", "000D0000")
+            and len(tail) == 1
+        )
+    if not valid:
+        raise ValueError("Недопустимая папка Xbox")
+    safe_name(tail[-1])
+    path = volume.root
+    for component in target.parts:
+        path = path / component
+        try:
+            st = path.lstat()
+        except FileNotFoundError:
+            return False
+        if (
+            st.st_dev != volume.device
+            or stat.S_ISLNK(st.st_mode)
+            or (os.name == "nt" and path.is_junction())
+        ):
+            raise ValueError(f"Ссылка или другая файловая система · {path.name}")
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError(f"Необычный тип файла · {path.name}")
+    return True
+
+
+def installed_media(volume, title):
+    """A standalone TU must match a game already on this disk."""
+    for base, kind in ((GAMES, 0x7000), (CONTENT, 0x7000), (CONTENT, 0xD0000)):
+        folder = volume.root / base / title / f"{kind:08X}"
+        if (
+            not folder.is_dir()
+            or folder.resolve() != folder
+            or folder.stat().st_dev != volume.device
+        ):
+            continue
+        for path in folder.iterdir():
+            if not path.is_file() or path.is_symlink():
+                continue
+            try:
+                game_id, game_kind, mid = metadata(Part.from_path(path, FAT_LIMIT))
+                if game_id == title and game_kind == kind:
+                    yield mid
+            except ValueError:
+                continue
+
+
+def disk_space(root):
+    if os.name == "nt":
+        from win_usb import space
+
+        return space(root), shutil.disk_usage(root).free
+    fs = os.statvfs(root)
+    return fs.f_frsize, fs.f_bavail * fs.f_frsize
+
+
+def inspect(volume, groups):
+    volume.check()
+    seen = set()
+    existing = []
+    missing = []
+    cluster, free = disk_space(volume.root)
+    required = 0
+    bases = {(g.title, g.media) for g in groups if g.key or g.kind == KINDS[0xD0000]}
+    for group in groups:
+        if (
+            group.kind == KINDS[0xB0000]
+            and (group.title, group.media) not in bases
+            and group.media not in installed_media(volume, group.title)
+        ):
+            raise ValueError(
+                f"Для обновления нужна игра {group.title} с Media ID {group.media} на диске или в выборе."
+            )
+        for entry in group.files:
+            key = str(entry.target).casefold()
+            if key in seen:
+                raise ValueError(f"Повтор пути · {entry.target}")
+            seen.add(key)
+            if not 0 < entry.part.size <= FAT_LIMIT:
+                raise ValueError("Превышен размер файла FAT32")
+            if entry.part.path.is_relative_to(volume.root):
+                raise ValueError("Источник находится на целевом USB")
+            if check_path(volume, entry.target):
+                if (volume.root / entry.target).stat().st_size != entry.part.size:
+                    raise ValueError(
+                        f"Другой размер · {entry.target}. Замена запрещена."
+                    )
+                existing.append(entry)
+            else:
+                missing.append(entry)
+                required += ((entry.part.size + cluster - 1) // cluster) * cluster
+    if required and required + RESERVE > free:
+        raise ValueError("Недостаточно места с запасом 64 МиБ.")
+    return existing, missing, required
+
+
+def publish(folder_fd, temp, name):
+    if os.name == "nt":
+        # Windows rename fails when the destination already exists.
+        (folder_fd / temp).rename(folder_fd / name)
+        return
+    # FAT32 has no hard links. Linux renameat2 with RENAME_NOREPLACE
+    # publishes the verified temporary file without replacing a racing writer.
+    rename = ctypes.CDLL(None, use_errno=True).renameat2
+    if rename(folder_fd, os.fsencode(temp), folder_fd, os.fsencode(name), 1) != 0:
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err), name)
+    os.fsync(folder_fd)
+
+
+def destination_dir(volume, entry):
+    if os.name == "nt":
+        parent = volume.root
+        for part in entry.target.parent.parts:
+            parent /= part
+            parent.mkdir(exist_ok=True)
+            if (
+                parent.is_symlink()
+                or parent.is_junction()
+                or parent.stat().st_dev != volume.device
+            ):
+                raise ValueError("Диск или путь изменился")
+        return parent
+    fd = os.open(volume.root, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for name in entry.target.parent.parts:
+            if os.fstat(fd).st_dev != volume.device:
+                raise ValueError("Диск сменился")
+            try:
+                os.mkdir(name, dir_fd=fd)
+            except FileExistsError:
+                pass
+            child = os.open(name, os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        if os.fstat(fd).st_dev != volume.device:
+            raise ValueError("Диск сменился")
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def open_in(folder, name, writing=False):
+    if os.name == "nt":
+        path = folder / name
+        if path.is_symlink() or path.is_junction():
+            raise ValueError("Ссылка на USB")
+        return path.open("xb" if writing else "rb")
+    flags = (
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL if writing else os.O_RDONLY | os.O_NONBLOCK
+    )
+    fd = os.open(name, flags | os.O_NOFOLLOW, 0o600, dir_fd=folder)
+    return os.fdopen(fd, "wb" if writing else "rb")
+
+
+def install(volume, groups, progress=lambda *args: None, cancelled=lambda: False):
+    if volume not in volumes():
+        raise ValueError("Переподключи выбранный USB-диск и обнови список.")
+    existing, missing, _ = inspect(volume, groups)
+    covers = {}
+    done = 0
+    total = 2 * sum(e.part.size for e in existing + missing)
+    last = 0
+
+    def check():
+        if cancelled():
+            raise InterruptedError(
+                "Копирование остановлено. Проверенные файлы сохранены."
+            )
+
+    def digest(stream, label, dest=None):
+        nonlocal done, last
+        sha = hashlib.sha256()
+        while True:
+            check()
+            chunk = stream.read(BLOCK)
+            if not chunk:
+                break
+            if dest is not None and dest.write(chunk) != len(chunk):
+                raise OSError("Неполная запись")
+            sha.update(chunk)
+            done += len(chunk)
+            now = time.monotonic()
+            if now - last >= 0.2 or done == total:
+                progress(done, total, label)
+                last = now
+        return sha.hexdigest()
+
+    def transfer(e, copy):
+        check()
+        volume.check()
+        if (
+            Part.from_path(e.part.path, FAT_LIMIT) != e.part
+            or e.part.path.resolve() != e.part.path
+        ):
+            raise ValueError(f"Источник изменился · {e.part.path.name}")
+        fd = destination_dir(volume, e)
+        tmp = None
+        name = e.target.name
+        try:
+            with e.part.open() as src:
+                if copy:
+                    temp = ".xm-" + uuid4().hex + ".tmp"
+                    with open_in(fd, temp, writing=True) as out:
+                        tmp = temp
+                        expected = digest(src, "Запись · " + name, out)
+                        out.flush()
+                        os.fsync(out.fileno())
+                        if os.name != "nt":
+                            os.posix_fadvise(out.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+                else:
+                    expected = digest(src, "Сверка с ПК · " + name)
+            volume.check()
+            with open_in(fd, tmp or name) as stream:
+                st = os.fstat(stream.fileno())
+                if (
+                    not stat.S_ISREG(st.st_mode)
+                    or st.st_size != e.part.size
+                    or digest(stream, "Проверка USB · " + name) != expected
+                ):
+                    raise ValueError(
+                        f"Файлы отличаются · {e.target}. Замена запрещена."
+                    )
+            if Part.from_path(e.part.path, FAT_LIMIT) != e.part:
+                raise ValueError("Источник изменился во время копирования")
+            check()
+            if copy:
+                volume.check()
+                publish(fd, tmp, name)
+                tmp = None
+            return expected
+        finally:
+            try:
+                if tmp:
+                    if os.name == "nt":
+                        volume.check()
+                        (fd / tmp).unlink()
+                    else:
+                        os.unlink(tmp, dir_fd=fd)
+            finally:
+                if os.name != "nt":
+                    os.close(fd)
+
+    # Check every collision before writing anything. Leave launch headers last.
+    headers = {g.files[-1].target: g.key for g in groups if g.key}
+    for copy, entries in (
+        (False, existing),
+        (True, sorted(missing, key=lambda e: e.target in headers)),
+    ):
+        for entry in entries:
+            result = transfer(entry, copy)
+            if entry.target in headers:
+                covers[headers[entry.target]] = result
+    volume.check()
+    return len(missing), len(existing), covers

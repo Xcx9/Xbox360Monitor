@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="162" viewBox="0 0 300 162">
+<defs>
+ <linearGradient id="shell" x1=".2" y1="0" x2=".7" y2="1">
+ <stop stop-color="#418474"/><stop offset=".45" stop-color="#255349"/><stop offset="1" stop-color="#102923"/></linearGradient>
+ <linearGradient id="button" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#397866"/><stop offset="1" stop-color="#0e2d27"/></linearGradient>
+ <g id="axis" stroke="#6eac97" stroke-width="1.3">
+ <circle r="25" fill="#143a33"/><circle cy="-2" r="20" fill="url(#button)"/><circle cy="-3" r="15" fill="#204a42" stroke="#3d7c6a"/>
+ <circle cy="-3" r="11" fill="none" stroke="#578c7d" stroke-dasharray="1 3"/></g>
+</defs>
+<g stroke="#6da895" stroke-width="1.4" stroke-linejoin="round">
+ <path fill="#12362d" d="M54 31L65 14Q69 9 97 14L110 22H190L203 14Q231 9 235 14L246 31Z"/>
+ <path fill="url(#shell)" d="M17 130C24 91 37 40 56 26Q71 13 103 20Q150 31 197 20Q236 12 249 32C265 54 277 99 283 130Q286 152 269 155Q251 159 213 119Q205 111 193 111H107Q95 111 87 119Q49 159 31 155Q14 152 17 130Z"/>
+ <path fill="none" d="M22 131Q42 36 64 29Q81 22 107 27Q150 36 193 27Q219 22 236 29Q258 36 278 131" opacity=".55"/>
+ <use href="#axis" x="76" y="62"/><use href="#axis" x="185" y="90"/>
+ <circle cx="150" cy="50" r="15" fill="url(#button)"/>
+ <path d="M150 40V48 M144 44A9 9 0 1 0 156 44" fill="none" stroke="#8beebc" stroke-width="2.8" stroke-linecap="round"/>
+ <g fill="#183d35"><rect x="108" y="48" width="16" height="7" rx="3.5"/><rect x="176" y="48" width="16" height="7" rx="3.5"/>
+ <circle cx="115" cy="91" r="23"/><path fill="url(#button)" d="M109 73H121V85H133V97H121V109H109V97H97V85H109Z"/></g>
+ <g fill="url(#button)" stroke-width="2">
+ <circle cx="224" cy="41" r="9" stroke="#dcbe76"/><circle cx="205" cy="60" r="9" stroke="#70baff"/>
+ <circle cx="243" cy="60" r="9" stroke="#f08e86"/><circle cx="224" cy="79" r="9" stroke="#87f3a5"/>
+ </g>
+</g>
+</svg>

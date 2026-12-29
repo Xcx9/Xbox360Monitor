@@ -1,0 +1,63 @@
+QWidget { color: #f0f4f9; font-size: 14px; }
+QWidget#root { background: #0c1016; }
+QFrame#rail { background:#11161e; border-right:1px solid #252b35; }
+QLabel#brand { font-size:18px; font-weight:700; }
+QLabel#title { font-size:25px; font-weight:700; }
+QLabel#heading { font-size:17px; font-weight:600; }
+QLabel#muted { color:#9caabe; font-size:13px; }
+QLabel#section { color:#8898ad; font-size:11px; font-weight:600; letter-spacing:1.6px; padding-left:12px; }
+QFrame#panel { background:#161c25; border:1px solid #29313e; border-radius:14px; }
+QLabel#activity { color:#83f5ba; font-size:13px; font-weight:600; }
+QLabel#game { font-size:23px; font-weight:700; }
+QLabel#measure { font-size:31px; font-weight:700; }
+QLabel#small { color:#a5b2c4; font-size:12px; }
+QLabel#device { font-weight:600; font-size:14px; }
+QPushButton, QComboBox, QLineEdit, QDateTimeEdit, QSpinBox {
+    background:#1b222e; border:1px solid #323c4b; border-radius:8px;
+    padding:7px 12px; min-height:18px;
+}
+QPushButton { font-weight:500; }
+QComboBox, QDateTimeEdit { padding-right:29px; }
+QComboBox::drop-down, QDateTimeEdit::drop-down { border:none; width:27px; }
+QComboBox::down-arrow, QDateTimeEdit::down-arrow { image:url("@dir/chevron.svg"); width:13px; height:13px; }
+QPushButton:hover, QComboBox:hover {background:#283343; border-color:#46556b;}
+QPushButton:pressed {background:#354357;}
+QPushButton:disabled {color:#738196; background:#141a23; border-color:#27303b;}
+QPushButton:focus, QComboBox:focus, QLineEdit:focus, QSpinBox:focus, QDateTimeEdit:focus {border-color:#69e8ad;}
+QPushButton#primary, QPushButton:checked {background:#69e8ad; border-color:#69e8ad; color:#0a261b; font-weight:600;}
+QPushButton#primary:hover, QPushButton:checked:hover {background:#8cf0c0;}
+QPushButton#mark {color:#ffaaa9; border-color:#57333c; background:#2b1d26;}
+QPushButton#mark:hover {background:#40252f;}
+QPushButton#nav {font-size:14px; color:#b0bbcd; border:1px solid transparent; background:transparent;
+                   text-align:left; padding:7px 11px; border-radius:9px;}
+QPushButton#nav:hover {background:#1b232f; color:white;}
+QPushButton#nav:checked {background:#19352e; color:#72efb5; border-color:#204339;}
+QPushButton#nav[compact="true"] {text-align:center; padding:7px 0;}
+QPushButton#nav:focus {border-color:#445868;}
+QPushButton#mode {background:#1c2330; border-color:#303948; font-size:13px; padding:6px 12px;}
+QPushButton#mode:checked {background:#1a3b32; color:#75f0b7; border-color:#265644;}
+QPushButton#mode:hover {border-color:#6aaf96;}
+QTabWidget::pane { border:none; }
+QCheckBox {spacing:7px;}
+QCheckBox::indicator {width:15px; height:15px; border:1px solid #4d596e; border-radius:4px; background:#111721;}
+QCheckBox::indicator:checked {background:#69e8ad; border-color:#69e8ad; image:url("@dir/check.svg");}
+QCheckBox::indicator:hover {border-color:#69e8ad;}
+QTreeWidget, QAbstractItemView {background:#161c25; alternate-background-color:#181f2a; border:1px solid #293241; border-radius:10px; outline:0; selection-background-color:#21453c; selection-color:white;}
+QTreeWidget::item {padding:10px 5px; border-bottom:1px solid #242d39;}
+QTreeWidget::item:hover {background:#202b38;}
+QTreeWidget::item:selected {background:#21453c;}
+QHeaderView {background:#1e2733;}
+QHeaderView::section {border:none; background:#1e2733; padding:10px 5px; color:#adbdd1; font-weight:600; font-size:13px;}
+QMenu, QToolTip {color:#eff5ff; background:#1c2531; border:1px solid #364455; padding:5px;}
+QMenu::item { padding:7px 18px; }
+QMenu::item:selected {background:#275343;}
+QScrollBar:vertical {background:#141a22; width:10px; border:none;}
+QScrollBar:horizontal {background:#141a22; height:10px; border:none;}
+QScrollBar::handle {background:#445266; border-radius:4px; min-width:20px; min-height:20px;}
+QScrollBar::handle:hover {background:#60738c;}
+QScrollBar::add-line, QScrollBar::sub-line {width:0; height:0;}
+QScrollBar::add-page, QScrollBar::sub-page {background:none;}
+QSpinBox::up-button, QSpinBox::down-button {border:none; width:19px; margin-right:3px;}
+QSpinBox::up-arrow {image:url("@dir/up.svg"); width:11px; height:11px;}
+QSpinBox::down-arrow {image:url("@dir/chevron.svg"); width:11px; height:11px;}
+QLabel#small:disabled {color:#738196;}

@@ -1,0 +1,52 @@
+name: Linux and Windows
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            python: "3.12"
+          - os: windows-2022
+            python: "3.13"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - name: Linux runtime
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libegl1 libgl1 libxkbcommon0 lua5.4
+          lua5.4 -e 'dofile("aurora/XMStore/Main.lua")' test_store_lua.lua
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m unittest -v
+      - run: python Xbox360.py --smoke-test
+      - name: Bundle Windows x64
+        if: runner.os == 'Windows'
+        run: |
+          python -m pip install "pyinstaller>=6.16,<7"
+          python build_windows.py
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: Xbox360Monitor-Windows-x64
+          path: dist/Xbox360Monitor-Windows-x64.zip
+          if-no-files-found: error
