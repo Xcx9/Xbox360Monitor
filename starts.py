@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 
 from chart import COLORS, stamp
 from diagnostics import GAP
+from i18n import tr
 from XboxTemp import FAN_HINT, SENSORS
 
 
@@ -34,7 +35,9 @@ class Overlay(QWidget):
         if not values:
             p.setPen(QColor("#9dabb9"))
             p.drawText(
-                r, Qt.AlignmentFlag.AlignCenter, "Нет данных для выбранного показателя"
+                r,
+                Qt.AlignmentFlag.AlignCenter,
+                tr("Нет данных для выбранного показателя"),
             )
             p.end()
             return
@@ -93,7 +96,7 @@ class Starts(QWidget):
         bar = QHBoxLayout()
         self.sensor = QComboBox()
         self.sensor.addItems(SENSORS)
-        self.sensor.addItem("Цель SMC, %")
+        self.sensor.addItem(tr("Цель SMC, %"))
         self.sensor.currentIndexChanged.connect(self.plot)
         bar.addWidget(self.sensor)
         for i in range(2):
@@ -105,7 +108,7 @@ class Starts(QWidget):
             selector.currentIndexChanged.connect(self.plot)
             self.selectors.append(selector)
             bar.addWidget(selector, 1)
-            flag = QCheckBox("Холодный")
+            flag = QCheckBox(tr("Холодный"))
             flag.clicked.connect(lambda checked, i=i: self.confirm(i, checked))
             self.flags.append(flag)
             bar.addWidget(flag)
@@ -119,7 +122,9 @@ class Starts(QWidget):
         for stats in self.stats:
             layout.addWidget(stats)
         self.note = QLabel(
-            "Первые 5 минут с первого пакета. Отметь холодный запуск вручную, если знаешь, что консоль успела остыть."
+            tr(
+                "Первые 5 минут с первого пакета. Отметь холодный запуск вручную, если знаешь, что консоль успела остыть."
+            )
         )
         self.note.setObjectName("muted")
         self.note.setWordWrap(True)
@@ -155,7 +160,7 @@ class Starts(QWidget):
             self.load(self.history, self.ip)
         except sqlite3.Error:
             self.flags[i].setChecked(not checked)
-            self.note.setText("Ошибка SQLite. Не удалось сохранить отметку.")
+            self.note.setText(tr("Ошибка SQLite. Не удалось сохранить отметку."))
 
     def plot(self):
         if not self.history:
@@ -172,8 +177,13 @@ class Starts(QWidget):
             if start is not None:
                 details = self.history.startup_details(self.ip, start)
                 selector.setToolTip(
-                    f"{stamp(start, '%d.%m.%Y %H:%M:%S')}<br>Включение · {details.power_label}"
-                    f"<br>Модуль · {escape(details.module) or '—'}<br>Media ID · {details.media_id or '—'}"
+                    tr(
+                        "{0}<br>Включение · {1}<br>Модуль · {2}<br>Media ID · {3}",
+                        stamp(start, "%d.%m.%Y %H:%M:%S"),
+                        details.power_label,
+                        escape(details.module) or "—",
+                        details.media_id or "—",
+                    )
                 )
             rows = (
                 self.history.first_minutes(self.ip, start) if start is not None else []
@@ -186,15 +196,24 @@ class Starts(QWidget):
                 peak = max(v for _, v in line)
                 change = line[-1][1] - line[0][1]
                 unit = "%" if fan else "°C"
-                delta_unit = "п. п." if fan else "°C"
-                text += f"    Первое  {line[0][1]:.1f} {unit}   •   Пик  {peak:.1f} {unit}   •   Изменение  {change:+.1f} {delta_unit}   •   До {line[-1][0]:.0f} с"
+                delta_unit = tr("п. п.") if fan else "°C"
+                text += tr(
+                    "    Первое  {0} {1}   •   Пик  {2} {3}   •   Изменение  {4} {5}   •   До {6} с",
+                    f"{line[0][1]:.1f}",
+                    unit,
+                    f"{peak:.1f}",
+                    unit,
+                    f"{change:+.1f}",
+                    delta_unit,
+                    f"{line[-1][0]:.0f}",
+                )
                 if details.power_code is not None:
                     text += "   •   " + details.power_label
             else:
                 text += (
-                    "    Для сравнения нужен второй сеанс"
+                    tr("    Для сравнения нужен второй сеанс")
                     if i and start is None
-                    else "    Нет данных"
+                    else tr("    Нет данных")
                 )
             self.stats[i].setText(text)
         self.chart.update()

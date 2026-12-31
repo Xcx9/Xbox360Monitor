@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from backups import backup, verify
 from chart import stamp
+from i18n import tr
 from review import tree
 from Xbox360 import FTP_ERRORS, explain
 
@@ -31,7 +32,7 @@ class BackupJob(QThread):
         self.settings = settings
         self.path = path
         self.error = False
-        self.message = "Не удалось завершить копирование."
+        self.message = tr("Не удалось завершить копирование.")
 
     def run(self):
         try:
@@ -42,8 +43,10 @@ class BackupJob(QThread):
                         raise InterruptedError()
 
                 count = len(verify(self.path, check))
-                self.message = (
-                    f"Проверка пройдена   •   Файлов {count}   •   {self.path.name}"
+                self.message = tr(
+                    "Проверка пройдена   •   Файлов {0}   •   {1}",
+                    count,
+                    self.path.name,
                 )
             else:
                 path, new, count = backup(
@@ -53,13 +56,13 @@ class BackupJob(QThread):
                     self.isInterruptionRequested,
                 )
                 self.message = (
-                    "Создана копия" if new else "Изменений нет"
-                ) + f"   •   Файлов {count}   •   {path.name}"
+                    tr("Создана копия") if new else tr("Изменений нет")
+                ) + tr("   •   Файлов {0}   •   {1}", count, path.name)
         except InterruptedError:
-            self.message = "Операция отменена."
+            self.message = tr("Операция отменена.")
         except FTP_ERRORS + (BadZipFile, KeyError, RuntimeError) as exc:
             self.error = True
-            self.message = "Ошибка   •   " + (
+            self.message = tr("Ошибка   •   ") + (
                 str(exc)
                 if isinstance(exc, (ValueError, BadZipFile, KeyError, PermissionError))
                 else explain(exc)
@@ -80,37 +83,43 @@ class Backups(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 10, 0, 0)
         bar = QHBoxLayout()
-        self.auto = QCheckBox("Автокопирование в Aurora")
+        self.auto = QCheckBox(tr("Автокопирование в Aurora"))
         self.auto.setChecked(not self.flag.exists())
         self.auto.toggled.connect(self.toggle)
         bar.addWidget(self.auto)
         bar.addStretch()
-        self.now = QPushButton("Создать копию")
+        self.now = QPushButton(tr("Создать копию"))
         self.now.setObjectName("primary")
         self.now.clicked.connect(lambda: self.start())
-        self.check_button = QPushButton("Проверить")
+        self.check_button = QPushButton(tr("Проверить"))
         self.check_button.clicked.connect(self.check)
-        self.open = QPushButton("Папка на ПК")
+        self.open = QPushButton(tr("Папка на ПК"))
         self.open.clicked.connect(self.open_folder)
         for button in (self.now, self.check_button, self.open):
             bar.addWidget(button)
         layout.addLayout(bar)
-        self.view = tree(["Дата создания", "Размер", "Архив сохранений"], [190, 140])
+        self.view = tree(
+            [tr("Дата создания"), tr("Размер"), tr("Архив сохранений")], [190, 140]
+        )
         self.view.empty_state(
             "backups",
-            "Копий пока нет",
-            "После проверки сохранений здесь появятся архивы с датой и размером.",
+            tr("Копий пока нет"),
+            tr("После проверки сохранений здесь появятся архивы с датой и размером."),
         )
         layout.addWidget(self.view, 1)
         self.status = QLabel(
-            "Для копирования открой Aurora и укажи параметры на вкладке «Файлы Aurora»."
+            tr(
+                "Для копирования открой Aurora и укажи параметры на вкладке «Файлы Aurora»."
+            )
         )
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
         self.status.setToolTip(str(self.folder))
         layout.addWidget(self.status)
         note = QLabel(
-            "Сохранения профилей проверяются при входе в Aurora и каждые 30 минут. Новая версия создаётся при изменении файлов. Старые копии остаются на ПК."
+            tr(
+                "Сохранения профилей проверяются при входе в Aurora и каждые 30 минут. Новая версия создаётся при изменении файлов. Старые копии остаются на ПК."
+            )
         )
         note.setWordWrap(True)
         note.setObjectName("muted")
@@ -124,7 +133,7 @@ class Backups(QWidget):
             item = QTreeWidgetItem(
                 [
                     stamp(info.st_mtime, "%d.%m.%Y  %H:%M:%S"),
-                    f"{info.st_size / 1024**2:.2f} МБ",
+                    tr("{0} МБ", f"{info.st_size / 1024**2:.2f}"),
                     path.name,
                 ]
             )
@@ -171,19 +180,23 @@ class Backups(QWidget):
     def start(self, path=None):
         if self.worker:
             self.worker.requestInterruption()
-            self.status.setText("Остановка…")
+            self.status.setText(tr("Остановка…"))
             return
         settings = self.files.credentials()
         if not path and (settings[0] != self.ip or self.files.worker):
-            self.status.setText("Проверь IP консоли и дождись завершения операции FTP.")
+            self.status.setText(
+                tr("Проверь IP консоли и дождись завершения операции FTP.")
+            )
             return
         self.worker = BackupJob(self.folder, settings, path)
         self.worker.progress.connect(self.status.setText)
         self.worker.finished.connect(self.finished)
-        self.status.setText("Проверка архива…" if path else "Подключение к Aurora…")
+        self.status.setText(
+            tr("Проверка архива…") if path else tr("Подключение к Aurora…")
+        )
         self.files.setDisabled(True)
         self.check_button.setDisabled(True)
-        self.now.setText("Остановить")
+        self.now.setText(tr("Остановить"))
         self.worker.start()
 
     def finished(self):
@@ -195,5 +208,5 @@ class Backups(QWidget):
         self.worker = None
         job.deleteLater()
         self.files.setEnabled(True)
-        self.now.setText("Создать копию")
+        self.now.setText(tr("Создать копию"))
         self.refresh()

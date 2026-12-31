@@ -1,3 +1,5 @@
 PySide6-Essentials>=6.6,<7
 Pillow>=11.3,<13
 libtorrent>=2.0.16,<2.1
+av>=15,<19
+keyring>=25.6,<26

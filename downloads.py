@@ -9,6 +9,7 @@ from pathlib import Path
 
 import libtorrent as lt
 
+from i18n import tr
 from store import CONTAINER, MAX_DATA, MAX_TITLES, package
 from store_art import save
 from XboxTemp import TITLES
@@ -30,7 +31,7 @@ SESSION = {
 
 
 def gib(size):
-    return f"{size / 1024**3:.2f} ГиБ"
+    return tr("{0} ГиБ", f"{size / 1024**3:.2f}")
 
 
 def identity(hashes):
@@ -38,7 +39,7 @@ def identity(hashes):
         return str(hashes.v1)
     if hashes.has_v2():
         return str(hashes.v2)
-    raise ValueError("Нет идентификатора раздачи")
+    raise ValueError(tr("Нет идентификатора раздачи"))
 
 
 @dataclass(frozen=True)
@@ -60,7 +61,7 @@ class Choice:
 def choices(info):
     files = info.files()
     if not 1 <= files.num_files() <= 50000:
-        raise ValueError("Слишком много файлов")
+        raise ValueError(tr("Слишком много файлов"))
     headers = {}
     parts = {}
     addons = {}
@@ -72,7 +73,7 @@ def choices(info):
             or ".." in path.parts
             or files.file_flags(i) & files.flag_symlink
         ):
-            raise ValueError("Ссылки и внешние пути запрещены")
+            raise ValueError(tr("Ссылки и внешние пути запрещены"))
         if files.file_flags(i) & files.flag_pad_file:
             continue
         if (
@@ -113,7 +114,7 @@ def choices(info):
             )
         )
     if not 1 <= len(result) <= MAX_TITLES:
-        raise ValueError("Нет комплектов GOD с контейнером и файлами Data0000…")
+        raise ValueError(tr("Нет комплектов GOD с контейнером и файлами Data0000…"))
     return result
 
 
@@ -136,7 +137,9 @@ def signature(game):
 
 def check_space(folder, need):
     if shutil.disk_usage(folder).free < need + RESERVE:
-        raise ValueError(f"Недостаточно места. Нужно {gib(need + RESERVE)} с запасом.")
+        raise ValueError(
+            tr("Недостаточно места. Нужно {0} с запасом.", gib(need + RESERVE))
+        )
 
 
 @dataclass
@@ -150,7 +153,7 @@ class Task:
     total: int = 0
     done: int = 0
     speed: int = 0
-    state: str = "Пауза"
+    state: str = tr("Пауза")
     handle: object = None
     checking: bool = False
     paused: bool = False
@@ -186,10 +189,10 @@ class Task:
         for path, stamp in self.verified.items():
             header = self.folder / path
             if header.resolve() != header:
-                raise ValueError("Путь к игре изменился")
+                raise ValueError(tr("Путь к игре изменился"))
             game = package(header)
             if signature(game) != stamp:
-                raise ValueError("Файлы изменились. Проверь загрузку.")
+                raise ValueError(tr("Файлы изменились. Проверь загрузку."))
             result.append(game)
         return result
 
@@ -240,19 +243,19 @@ class Downloads:
                     task.done = min(task.total, max(0, int(data["done"])))
                     if data["verified"] and set(data["verified"]) == set(task.selected):
                         task.verified = data["verified"]
-                        task.state = "Проверено"
+                        task.state = tr("Проверено")
                     elif not task.selected:
-                        task.state = "Выбери игры"
+                        task.state = tr("Выбери игры")
                 self.tasks[task.key] = task
             except ERRORS + (KeyError,):
-                self.warning = "Не удалось восстановить часть очереди."
+                self.warning = tr("Не удалось восстановить часть очереди.")
 
     def parse(self, raw, root):
         if not 0 < len(raw) <= MAX_META:
-            raise ValueError("Пустой файл или размер больше 8 МиБ")
+            raise ValueError(tr("Пустой файл или размер больше 8 МиБ"))
         if raw.startswith(b"magnet:?"):
             if len(raw) > 16384:
-                raise ValueError("Слишком длинная magnet-ссылка")
+                raise ValueError(tr("Слишком длинная magnet-ссылка"))
             params = lt.parse_magnet_uri(raw.decode())
             key = identity(params.info_hashes)
             name = params.name or "Magnet · " + key[:10]
@@ -262,7 +265,7 @@ class Downloads:
             name = info.name()
             choices(info)
         if key in self.tasks:
-            raise ValueError("Раздача уже есть в очереди")
+            raise ValueError(tr("Раздача уже есть в очереди"))
         return Task(key, Path(root).resolve(), name[:200], raw)
 
     def persist(self, t):
@@ -270,11 +273,11 @@ class Downloads:
 
     def add(self, t, selected, with_extras=False):
         if t.key in self.tasks and self.tasks[t.key] is not t:
-            raise ValueError("Раздача уже добавлена")
+            raise ValueError(tr("Раздача уже добавлена"))
         if not t.magnet:
             options = [c for c in t.options() if c.path in selected]
             if not options:
-                raise ValueError("Выбери игру")
+                raise ValueError(tr("Выбери игру"))
             t.selected = [c.path for c in options]
             t.with_extras = with_extras
             _, t.total = selection(options, t.selected, with_extras)
@@ -296,13 +299,13 @@ class Downloads:
             if t.paused:
                 t.handle.resume()
                 t.paused = False
-                t.state = "Запуск…"
+                t.state = tr("Запуск…")
             return
         if t.folder.is_symlink() or not t.root.is_dir() or t.root.resolve() != t.root:
-            raise ValueError("Проверь папку загрузки")
+            raise ValueError(tr("Проверь папку загрузки"))
         t.folder.mkdir(mode=0o700, exist_ok=True)
         if any(p.is_symlink() for p in t.folder.rglob("*")):
-            raise ValueError("В папке загрузки обнаружены символические ссылки")
+            raise ValueError(tr("В папке загрузки обнаружены символические ссылки"))
         if t.magnet:
             params = lt.parse_magnet_uri(t.source.decode())
             params.flags |= FLAGS.upload_mode | FLAGS.default_dont_download
@@ -311,7 +314,7 @@ class Downloads:
             params.ti = lt.torrent_info(t.source)
             indices, _ = selection(choices(params.ti), t.selected, t.with_extras)
             if not indices:
-                raise ValueError("Выбери игры для загрузки")
+                raise ValueError(tr("Выбери игры для загрузки"))
             params.file_priorities = [
                 4 if i in indices else 0 for i in range(params.ti.num_files())
             ]
@@ -326,14 +329,14 @@ class Downloads:
         self.persist(t)
         t.handle = self.session.add_torrent(params)
         t.checking = t.paused = False
-        t.state = "Получаю список…" if t.magnet else "Запуск…"
+        t.state = tr("Получаю список…") if t.magnet else tr("Запуск…")
 
     def pause(self, t):
         if t.handle is not None:
             t.handle.pause()
             t.paused = True
             t.speed = 0
-            t.state = "Пауза"
+            t.state = tr("Пауза")
             self.persist(t)
 
     def stop(self, t):
@@ -376,7 +379,7 @@ class Downloads:
                 self.update(t, checked)
             except ERRORS as exc:
                 self.stop(t)
-                t.state = "Ошибка · " + str(exc)[:160]
+                t.state = tr("Ошибка · ") + str(exc)[:160]
             if t.handle is None:
                 changed = True
         if not any(t.handle is not None for t in self.tasks.values()):
@@ -401,11 +404,11 @@ class Downloads:
                     len(raw) > MAX_META
                     or identity(lt.torrent_info(raw).info_hashes()) != t.key
                 ):
-                    raise ValueError("Неверные метаданные magnet")
+                    raise ValueError(tr("Неверные метаданные magnet"))
                 self.stop(t)
                 t.source = raw
                 t.name = info.name()[:200]
-                t.state = "Выбери игры"
+                t.state = tr("Выбери игры")
                 self.persist(t)
             return
         t.speed = s.download_payload_rate
@@ -415,12 +418,12 @@ class Downloads:
             else min(t.total - 1, s.total_wanted_done)
         )
         if t.checking or s.state in CHECKING:
-            t.state = f"Сверка · {s.progress * 100:.0f} %"
+            t.state = tr("Сверка · {0} %", f"{s.progress * 100:.0f}")
             if not t.checking or h not in checked:
                 return
             t.checking = False
             if not s.is_finished:
-                t.state = "Дозагрузка…"
+                t.state = tr("Дозагрузка…")
                 return
             # BitTorrent hashes whole pieces. The last piece may include bytes
             # of an unselected file, so total_wanted can exceed the selected size.
@@ -428,28 +431,30 @@ class Downloads:
             progress = h.file_progress()
             indices, _ = selection(t.options(), t.selected, t.with_extras)
             if any(progress[i] != files.file_size(i) for i in indices):
-                raise ValueError("Не все файлы выбраны")
+                raise ValueError(tr("Не все файлы выбраны"))
             h.pause()
             stamps = {}
             for path in t.selected:
                 header = t.folder / path
                 if header.resolve() != header:
-                    raise ValueError("Путь к игре изменился")
+                    raise ValueError(tr("Путь к игре изменился"))
                 stamps[path] = signature(package(header))
             self.stop(t)
             t.done = t.total
             t.verified = stamps
             self.persist(t)
-            t.state = "Проверено"
+            t.state = tr("Проверено")
         elif (
             s.is_finished
             and s.total_wanted_done == s.total_wanted
             and s.total_wanted >= t.total
         ):
-            t.state = "Сверка файлов…"
+            t.state = tr("Сверка файлов…")
             t.checking = True
             h.force_recheck()
         else:
             t.state = (
-                f"Загрузка · {s.num_peers} пиров" if s.num_peers else "Поиск пиров…"
+                tr("Загрузка · {0} пиров", s.num_peers)
+                if s.num_peers
+                else tr("Поиск пиров…")
             )

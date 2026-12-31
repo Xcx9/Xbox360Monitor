@@ -4,6 +4,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
+from i18n import tr
 from XboxTemp import SENSORS
 
 
@@ -12,10 +13,10 @@ class Tray(QSystemTrayIcon):
         super().__init__(window.windowIcon(), window)
         self.window = window
         self.menu = QMenu(window)
-        self.menu.addAction("Открыть монитор", self.restore)
-        self.menu.addAction("Отметить сбой", window.mark)
+        self.menu.addAction(tr("Открыть монитор"), self.restore)
+        self.menu.addAction(tr("Отметить сбой"), window.mark)
         self.menu.addSeparator()
-        self.menu.addAction("Выйти", self.quit_monitor)
+        self.menu.addAction(tr("Выйти"), self.quit_monitor)
         self.setContextMenu(self.menu)
         self.activated.connect(self.activate)
         self.messageClicked.connect(self.restore)
@@ -38,7 +39,7 @@ class Tray(QSystemTrayIcon):
     def display(self, values, title, warning):
         if not values:
             self.setIcon(self.window.windowIcon())
-            self.setToolTip("Xbox 360 • Нет данных")
+            self.setToolTip(tr("Xbox 360 • Нет данных"))
             return
         pix = QPixmap(64, 64)
         pix.fill(Qt.GlobalColor.transparent)

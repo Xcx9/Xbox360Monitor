@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 from appearance import glyph, label
 from chart import COLORS
 from console_config import profile
+from i18n import tr
 from Xbox360 import explain, load_settings
 from XboxTemp import FAN_HINT, Telemetry
 
@@ -76,40 +77,45 @@ class Specifications(QScrollArea):
         for column in range(2):
             grid.setColumnStretch(column, 1)
 
-        live = SpecCard("console", "Данные консоли", "Xbox · UDP", COLORS[0])
+        live = SpecCard("console", tr("Данные консоли"), "Xbox · UDP", COLORS[0])
         grid.addWidget(live, 0, 0)
-        self.fan = live.field("Цель вентилятора", hint=FAN_HINT)
+        self.fan = live.field(tr("Цель вентилятора"), hint=FAN_HINT)
         self.power = live.field(
-            "Включение",
-            hint="Код причины включения от SMC. Может повторяться во многих пакетах.",
+            tr("Включение"),
+            hint=tr(
+                "Код причины включения от SMC. Может повторяться во многих пакетах."
+            ),
         )
         self.title_id = live.field("Title ID")
         self.media_id = live.field("Media ID")
-        self.module = live.field("Модуль")
+        self.module = live.field(tr("Модуль"))
         self.path = QLineEdit()
         self.path.setReadOnly(True)
         self.path.setPlaceholderText("—")
         self.path.setToolTip(
-            "Полный путь из текущего пакета. В историю не записывается."
+            tr("Полный путь из текущего пакета. В историю не записывается.")
         )
         line = live.grid.rowCount()
-        live.grid.addWidget(label("Путь XEX", "muted"), line, 0)
+        live.grid.addWidget(label(tr("Путь XEX"), "muted"), line, 0)
         live.grid.addWidget(self.path, line, 1)
 
-        measured = SpecCard("diagnostics", "Приём пакетов", "На ПК", COLORS[1])
+        measured = SpecCard("diagnostics", tr("Приём пакетов"), tr("На ПК"), COLORS[1])
         grid.addWidget(measured, 0, 1)
-        self.sender = measured.field("Отправитель")
-        self.packet = measured.field("Пакет UDP")
+        self.sender = measured.field(tr("Отправитель"))
+        self.packet = measured.field(tr("Пакет UDP"))
         self.interval = measured.field(
-            "Интервал приёма", hint="Время между двумя последними пакетами по часам ПК."
+            tr("Интервал приёма"),
+            hint=tr("Время между двумя последними пакетами по часам ПК."),
         )
         self.name = measured.field(
-            "Игра / меню",
-            hint="Название по локальному справочнику Title ID, имени модуля или пути.",
+            tr("Игра / меню"),
+            hint=tr(
+                "Название по локальному справочнику Title ID, имени модуля или пути."
+            ),
         )
         measured.field(
-            "Охлаждение",
-            "SMC сообщает расчётную цель. Фактические обороты в пакет не входят.",
+            tr("Охлаждение"),
+            tr("SMC сообщает расчётную цель. Фактические обороты в пакет не входят."),
         )
 
         row = 1
@@ -122,54 +128,59 @@ class Specifications(QScrollArea):
             row += 1
 
         config = profile(ip)
-        console = SpecCard("console", "Профиль консоли", "Вручную", COLORS[0])
+        console = SpecCard("console", tr("Профиль консоли"), tr("Вручную"), COLORS[0])
         grid.addWidget(console, row, 0)
         for key, name in (
-            ("model", "Модель"),
-            ("year", "Год выпуска"),
-            ("board", "Плата"),
-            ("mod", "Модификация"),
-            ("dashboard", "Оболочка"),
+            ("model", tr("Модель")),
+            ("year", tr("Год выпуска")),
+            ("board", tr("Плата")),
+            ("mod", tr("Модификация")),
+            ("dashboard", tr("Оболочка")),
             ("dashlaunch", "DashLaunch"),
         ):
             console.field(name, config.get(key, "—"))
 
-        chips = SpecCard("CPU", "Процессор и графика", "Справочно", COLORS[1])
+        chips = SpecCard("CPU", tr("Процессор и графика"), tr("Справочно"), COLORS[1])
         grid.addWidget(chips, row, 1)
-        chips.field("Чип", "XCGPU Vejle  ·  45 нм")
+        chips.field(tr("Чип"), tr("XCGPU Vejle  ·  45 нм"))
         chips.field("CPU", "IBM Xenon  ·  PowerPC")
-        chips.field("Частота CPU", "3,2 ГГц  ·  3 ядра / 6 потоков")
-        chips.field("Кэш L2", "1 МБ  ·  общий")
-        chips.field("GPU", "ATI Xenos  ·  500 МГц")
-        chips.field("Шейдеры", "48 унифицированных блоков")
+        chips.field(tr("Частота CPU"), tr("3,2 ГГц  ·  3 ядра / 6 потоков"))
+        chips.field(tr("Кэш L2"), tr("1 МБ  ·  общий"))
+        chips.field("GPU", tr("ATI Xenos  ·  500 МГц"))
+        chips.field(tr("Шейдеры"), tr("48 унифицированных блоков"))
 
-        memory = SpecCard("EDRAM", "Память и порты", "Справочно", COLORS[2])
+        memory = SpecCard("EDRAM", tr("Память и порты"), tr("Справочно"), COLORS[2])
         grid.addWidget(memory, row + 1, 0)
         memory.field(
-            "ОЗУ",
-            "512 МБ GDDR3  ·  700 МГц",
-            "Общая память процессора и графического ядра.",
+            tr("ОЗУ"),
+            tr("512 МБ GDDR3  ·  700 МГц"),
+            tr("Общая память процессора и графического ядра."),
         )
-        memory.field("Обмен с ОЗУ", "22,4 ГБ/с", "Пропускная способность общей памяти.")
-        memory.field("eDRAM", "10 МБ  ·  буфер кадра")
-        memory.field("Сеть", "Ethernet и Wi-Fi")
-        memory.field("Видео", "HDMI и композитный AV")
-        memory.field("Разъёмы", "4 × USB 2.0  ·  Kinect")
+        memory.field(
+            tr("Обмен с ОЗУ"),
+            tr("22,4 ГБ/с"),
+            tr("Пропускная способность общей памяти."),
+        )
+        memory.field("eDRAM", tr("10 МБ  ·  буфер кадра"))
+        memory.field(tr("Сеть"), tr("Ethernet и Wi-Fi"))
+        memory.field(tr("Видео"), tr("HDMI и композитный AV"))
+        memory.field(tr("Разъёмы"), "4 × USB 2.0  ·  Kinect")
 
-        network = SpecCard("diagnostics", "Подключение", "Настройки", COLORS[3])
+        network = SpecCard("diagnostics", tr("Подключение"), tr("Настройки"), COLORS[3])
         grid.addWidget(network, row + 1, 1)
-        network.field("Фильтр IP", ip)
-        network.field("Порт приёма", str(udp_port))
-        self.configure_udp = QPushButton("Настроить UDP…")
+        network.field(tr("Фильтр IP"), ip)
+        network.field(tr("Порт приёма"), str(udp_port))
+        self.configure_udp = QPushButton(tr("Настроить UDP…"))
         network.grid.addWidget(self.configure_udp, network.grid.rowCount(), 0, 1, 2)
         self.ftp = network.field(
-            "Адрес FTP", hint="Текущие параметры проводника. Подключение не требуется."
+            tr("Адрес FTP"),
+            hint=tr("Текущие параметры проводника. Подключение не требуется."),
         )
 
         def update_address():
             host, port = files.fields[:2]
             self.ftp.setText(
-                "Отключён"
+                tr("Отключён")
                 if udp_only
                 else f"{host.text().strip() or '—'}:{port.text() or '—'}"
             )
@@ -178,12 +189,14 @@ class Specifications(QScrollArea):
             field.textChanged.connect(update_address)
         update_address()
         network.field(
-            "Источник",
+            tr("Источник"),
             "DashLaunch",
-            "Фактический интервал измеряется по UDP.",
+            tr("Фактический интервал измеряется по UDP."),
         )
         note = label(
-            "DashLaunch не передаёт ревизию платы, версии ПО, размер диска, загрузку CPU и ОЗУ в температурной рассылке.",
+            tr(
+                "DashLaunch не передаёт ревизию платы, версии ПО, размер диска, загрузку CPU и ОЗУ в температурной рассылке."
+            ),
             "muted",
         )
         note.setWordWrap(True)
@@ -192,41 +205,45 @@ class Specifications(QScrollArea):
         self.cards = (live, measured, *ftp_cards, console, chips, memory, network)
 
     def ftp_cards(self):
-        software = SpecCard("console", "Версии ПО", "FTP · debug.log", COLORS[0])
-        config = SpecCard("files", "Носители и рассылка", "FTP", COLORS[1])
+        software = SpecCard("console", tr("Версии ПО"), "FTP · debug.log", COLORS[0])
+        config = SpecCard("files", tr("Носители и рассылка"), "FTP", COLORS[1])
         self.remote = {
             "dash": software.field("Aurora"),
-            "kernel": software.field("Ядро Xbox"),
+            "kernel": software.field(tr("Ядро Xbox")),
             "dashlaunch": software.field("DashLaunch"),
-            "skin": software.field("Скин"),
-            "plugin": software.field("Плагин"),
+            "skin": software.field(tr("Скин")),
+            "plugin": software.field(tr("Плагин")),
             "drives": config.field(
-                "Носители",
-                hint="Имена доступных накопителей в корне FTP. Ёмкость здесь не указана.",
+                tr("Носители"),
+                hint=tr(
+                    "Имена доступных накопителей в корне FTP. Ёмкость здесь не указана."
+                ),
             ),
             "tempbcast": config.field("tempbcast"),
-            "temptime": config.field("temptime, с"),
+            "temptime": config.field(tr("temptime, с")),
             "tempport": config.field("tempport"),
         }
         self.ini_note = label("", "small")
         self.ini_note.setWordWrap(True)
         config.grid.addWidget(self.ini_note, config.grid.rowCount(), 0, 1, 2)
         self.ftp_status = label(
-            "Открой Aurora на консоли и выбери способ чтения.", "small"
+            tr("Открой Aurora на консоли и выбери способ чтения."), "small"
         )
         self.ftp_status.setWordWrap(True)
         self.ftp_status.setTextFormat(Qt.TextFormat.PlainText)
         software.grid.addWidget(self.ftp_status, software.grid.rowCount(), 0, 1, 2)
         actions = QHBoxLayout()
-        self.refresh = QPushButton("Обновить по FTP")
+        self.refresh = QPushButton(tr("Обновить по FTP"))
         self.refresh.setObjectName("primary")
         self.refresh.setToolTip(
-            "Использовать адрес и данные входа из раздела «Файлы Aurora»."
+            tr("Использовать адрес и данные входа из раздела «Файлы Aurora».")
         )
         self.refresh.clicked.connect(lambda: self.fetch(self.files.credentials()))
-        self.from_file = QPushButton("Из файла…")
+        self.from_file = QPushButton(tr("Из файла…"))
         self.from_file.setToolTip(
-            "Разово прочитать данные Xbox по параметрам из файла без запуска автокопирования."
+            tr(
+                "Разово прочитать данные Xbox по параметрам из файла без запуска автокопирования."
+            )
         )
         self.from_file.clicked.connect(self.choose)
         actions.addWidget(self.refresh)
@@ -240,7 +257,7 @@ class Specifications(QScrollArea):
 
     def choose(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, "Параметры FTP для разового чтения", str(Path.home())
+            self, tr("Параметры FTP для разового чтения"), str(Path.home())
         )
         if not path:
             return
@@ -248,19 +265,21 @@ class Specifications(QScrollArea):
             self.fetch(load_settings(path))
         except (ValueError, OSError):
             self.ftp_status.setText(
-                "Проверь файл с параметрами IP, Port, Login и Password."
+                tr("Проверь файл с параметрами IP, Port, Login и Password.")
             )
 
     def fetch(self, settings):
         if settings[0].strip() != self.ip:
-            self.ftp_status.setText(f"Выбери параметры FTP для {self.ip}.")
+            self.ftp_status.setText(tr("Выбери параметры FTP для {0}.", self.ip))
             return
         if self.files.worker or not self.files.isEnabled():
-            self.ftp_status.setText("FTP занят. Дождись завершения текущей операции.")
+            self.ftp_status.setText(
+                tr("FTP занят. Дождись завершения текущей операции.")
+            )
             return
         self.refresh.setEnabled(False)
         self.from_file.setEnabled(False)
-        self.ftp_status.setText("Чтение сведений Aurora…")
+        self.ftp_status.setText(tr("Чтение сведений Aurora…"))
         self.files.start(None, settings=settings)
 
     def show_snapshot(self, result):
@@ -270,9 +289,9 @@ class Specifications(QScrollArea):
             self.ftp_status.setText(explain(result))
             result = {}
         else:
-            status = datetime.now().strftime("Прочитано %H:%M:%S")
+            status = datetime.now().strftime(tr("Прочитано %H:%M:%S"))
             if not result.get("dash"):
-                status += " · Нет версии в debug.log"
+                status += tr(" · Нет версии в debug.log")
             self.ftp_status.setText(status)
         for key, field in self.remote.items():
             field.setText(result.get(key) or "—")
@@ -283,9 +302,13 @@ class Specifications(QScrollArea):
         mismatch = self.broadcast == "false" and self.receiving
         self.ini_note.setStyleSheet("color:#ffc480" if mismatch else "")
         self.ini_note.setText(
-            "В Hdd1/launch.ini рассылка выключена, но пакеты поступают. Фактический интервал показан выше."
+            tr(
+                "В Hdd1/launch.ini рассылка выключена, но пакеты поступают. Фактический интервал показан выше."
+            )
             if mismatch
-            else "Параметры из Hdd1/launch.ini могут отличаться от действующих настроек консоли."
+            else tr(
+                "Параметры из Hdd1/launch.ini могут отличаться от действующих настроек консоли."
+            )
         )
 
     def resizeEvent(self, event):
@@ -312,9 +335,9 @@ class Specifications(QScrollArea):
         if self.path.text() != info.path:
             self.path.setText(info.path)
             self.path.setCursorPosition(0)
-        self.packet.setText(f"{size} байт" if size else "—")
+        self.packet.setText(tr("{0} байт", size) if size else "—")
         self.interval.setText(
-            f"{interval:.1f} с".replace(".", ",")
+            tr("{0} с", f"{interval:.1f}").replace(".", ",")
             if size and interval is not None
             else "—"
         )

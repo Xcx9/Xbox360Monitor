@@ -98,6 +98,54 @@ class UsbInstallTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(), raw)
             self.assertFalse((self.volume.root / usb.GAMES / TITLE).exists())
 
+    def test_stfs_free_blocks_cross_hash_table_boundary(self):
+        # 170 occupied data blocks need one table. The next (free) block
+        # requires another leaf table and a parent. Preserve all three.
+        data = bytearray(self.dlc.read_bytes()[:4096])
+        data[0x34C:0x354] = (171 * 4096).to_bytes(8)
+        data[0x379:0x37C] = bytes((0x24, 0, 1))
+        data[0x395:0x399] = (171).to_bytes(4)
+        data[0x399:0x39D] = (1).to_bytes(4)
+        caption = "Bonus pack".encode("utf-16-be")
+        data[0x411 : 0x411 + len(caption)] = caption
+        data.extend(b"X" * (174 * 4096))
+
+        def prepare(raw):
+            self.dlc.write_bytes(raw)
+            os.utime(self.dlc, (100, 100))
+            return usb.plan(self.game)
+
+        groups, warnings = prepare(data)
+        self.assertFalse(warnings)
+        (dlc,) = (g for g in groups if g.kind == "DLC")
+        self.assertEqual(dlc.caption, "Bonus pack")
+        self.assertEqual(dlc.size, len(data))
+        self.assertEqual(usb.install(self.volume, [dlc])[:2], (1, 0))
+        self.assertEqual((self.volume.root / dlc.files[0].target).read_bytes(), data)
+        for bad in (data[:-1], data[: -3 * 4096], data + bytes(4096)):
+            groups, warnings = prepare(bad)
+            self.assertFalse(any(g.kind == "DLC" for g in groups))
+            self.assertIn("размер", warnings[0])
+        data[0x399:0x39D] = (171).to_bytes(4)
+        self.assertIn("свободных блоков", prepare(data)[1][0])
+        data[0x399:0x39D] = (2).to_bytes(4)
+        self.assertIn("разметкой STFS", prepare(data)[1][0])
+
+    def test_stfs_layout_sizes(self):
+        for blocks, tables in (
+            (1, 1),
+            (170, 1),
+            (171, 3),
+            (28900, 171),
+            (28901, 174),
+            (439945, 2605),
+            (439994, 2606),
+        ):
+            for copies in (1, 2):
+                self.assertEqual(
+                    usb.stfs_size(blocks, copies), (blocks + copies * tables) * 4096
+                )
+
     def test_cancel_during_copy_and_retry(self):
         groups, _ = usb.plan(self.game)
         progress = []

@@ -8,6 +8,8 @@ import subprocess
 from ctypes import wintypes
 from pathlib import Path
 
+from i18n import tr
+
 QUERY = """
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -39,7 +41,7 @@ def serial(root):
     ):
         raise ctypes.WinError(ctypes.get_last_error())
     if name.value.upper() != "FAT32" or flags.value & 0x80000:
-        raise ValueError("Нужен доступный для записи том FAT32")
+        raise ValueError(tr("Нужен доступный для записи том FAT32"))
     return f"{number.value:08X}"
 
 

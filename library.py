@@ -29,6 +29,7 @@ from appearance import MINT, icon, label
 from catalog import load_catalog, save_catalog
 from chart import stamp
 from games import playtime
+from i18n import tr
 from review import duration
 from Xbox360 import explain, load_settings
 from XboxTemp import SENSORS
@@ -91,7 +92,7 @@ class Artwork(QStyledItemDelegate):
         for line, value in enumerate(
             (
                 game.name,
-                duration(playtime(group)) + "  ·  " + str(len(group)) + " зап."
+                duration(playtime(group)) + "  ·  " + str(len(group)) + tr(" зап.")
                 if group
                 else "  ·  ".join(filter(None, [game.released[:4], game.publisher]))
                 or game.key,
@@ -138,6 +139,8 @@ class Shelf(QListWidget):
 
 
 class Library(QWidget):
+    manage = Signal(str)
+    configure = Signal()
     jump_to = Signal(float)
 
     def __init__(self, ip, files, covers, udp_only):
@@ -153,19 +156,25 @@ class Library(QWidget):
         bar = QHBoxLayout()
         self.search = QLineEdit()
         self.search.setClearButtonEnabled(True)
-        self.search.setPlaceholderText("Название, издатель или Title ID")
+        self.search.addAction(icon("search"), QLineEdit.ActionPosition.LeadingPosition)
+        self.search.setPlaceholderText(tr("Название, издатель или Title ID"))
         bar.addWidget(self.search, 1)
         self.order = QComboBox()
         self.order.addItems(
-            ["По названию", "По времени игры", "Недавние запуски", "По дате в Aurora"]
+            [
+                tr("По названию"),
+                tr("По времени игры"),
+                tr("Недавние запуски"),
+                tr("По дате в Aurora"),
+            ]
         )
         bar.addWidget(self.order)
-        self.refresh = QPushButton("Обновить по FTP")
+        self.refresh = QPushButton(tr("Обновить по FTP"))
         self.refresh.setObjectName("primary")
-        self.refresh.setToolTip("Чтение content.db по параметрам из «Файлы Aurora»")
+        self.refresh.setToolTip(tr("Чтение content.db по параметрам из «Файлы Aurora»"))
         self.refresh.clicked.connect(lambda: self.fetch(files.credentials()))
-        self.choose = QPushButton("Из файла…")
-        self.choose.setToolTip("Разовый запрос по файлу с реквизитами FTP")
+        self.choose = QPushButton(tr("Из файла…"))
+        self.choose.setToolTip(tr("Разовый запрос по файлу с реквизитами FTP"))
         self.choose.clicked.connect(self.choose_config)
         for button in (self.refresh, self.choose):
             bar.addWidget(button)
@@ -181,7 +190,16 @@ class Library(QWidget):
         self.empty = label("", "heading")
         self.empty.setAlignment(CENTER)
         self.empty.setWordWrap(True)
-        layout.addWidget(self.empty, 1)
+        self.blank = QWidget()
+        center = QVBoxLayout(self.blank)
+        center.addStretch()
+        center.addWidget(self.empty)
+        self.setup = QPushButton(tr("Настроить FTP"))
+        self.setup.clicked.connect(self.configure.emit)
+        self.setup.setIcon(icon("link"))
+        center.addWidget(self.setup, 0, CENTER)
+        center.addStretch()
+        layout.addWidget(self.blank, 1)
         self.search.textChanged.connect(self.render)
         self.order.currentIndexChanged.connect(self.render)
         self.shelf.itemActivated.connect(self.details)
@@ -202,29 +220,29 @@ class Library(QWidget):
 
     def choose_config(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, "Параметры FTP для библиотеки", str(Path.home())
+            self, tr("Параметры FTP для библиотеки"), str(Path.home())
         )
         if path:
             try:
                 self.fetch(load_settings(path))
             except (OSError, ValueError):
                 self.status.setText(
-                    "Проверь файл с параметрами IP, Port, Login и Password."
+                    tr("Проверь файл с параметрами IP, Port, Login и Password.")
                 )
 
     def fetch(self, settings):
         if self.udp_only or self.busy:
             return
         if settings[0].strip() != self.ip:
-            self.status.setText(f"Выбери параметры FTP для {self.ip}.")
+            self.status.setText(tr("Выбери параметры FTP для {0}.", self.ip))
             return
         if self.files.worker or not self.files.isEnabled():
-            self.status.setText("FTP занят. Дождись завершения текущей операции.")
+            self.status.setText(tr("FTP занят. Дождись завершения текущей операции."))
             return
         self.busy = True
         self.refresh.setDisabled(True)
         self.choose.setDisabled(True)
-        self.status.setText("Чтение каталога Aurora…")
+        self.status.setText(tr("Чтение каталога Aurora…"))
         self.files.start(None, settings=settings, catalog=True)
 
     def received(self, result):
@@ -232,7 +250,7 @@ class Library(QWidget):
         self.refresh.setEnabled(True)
         self.choose.setEnabled(True)
         if isinstance(result, Exception):
-            self.status.setText("Каталог не обновлён. " + explain(result))
+            self.status.setText(tr("Каталог не обновлён. ") + explain(result))
             return
         try:
             if self.db is None:
@@ -240,7 +258,7 @@ class Library(QWidget):
             self.synced = save_catalog(self.db, self.ip, result)
         except sqlite3.Error:
             self.status.setText(
-                "Не удалось сохранить каталог в SQLite. Проверь доступ к базе."
+                tr("Не удалось сохранить каталог в SQLite. Проверь доступ к базе.")
             )
             return
         self.entries = {game.key: game for game in result}
@@ -292,19 +310,30 @@ class Library(QWidget):
                 self.shelf.addItem(item)
         self.shelf.viewport().update()
         self.shelf.setVisible(bool(games))
-        self.empty.setVisible(not games)
+        self.blank.setVisible(not games)
+        self.setup.setVisible(not self.entries and not self.udp_only)
         self.empty.setText(
-            "Ничего не найдено"
+            tr("Ничего не найдено")
             if self.entries
-            else "Библиотека пуста\nЗапусти без --udp-only для загрузки каталога."
+            else tr("Библиотека пуста\nЗапусти без --udp-only для загрузки каталога.")
             if self.udp_only
-            else "Открой Aurora на Xbox и нажми «Из файла…»\nВыбери файл с параметрами FTP."
+            else tr(
+                "Открой Aurora на Xbox и нажми «Обновить по FTP».\nЕсли подключаешься впервые, укажи данные консоли."
+            )
         )
         if update_status and not self.busy:
             self.status.setText(
-                f"Игр  {len(games)} из {len(self.entries)}    •    Записей Aurora  {sum(g.entries for g in self.entries.values())}    •    Обновлено {stamp(self.synced, '%d.%m.%Y  %H:%M')}    •    Нажми на обложку для подробностей"
+                tr(
+                    "Игр  {0} из {1}    •    Записей Aurora  {2}    •    Обновлено {3}    •    Нажми на обложку для подробностей",
+                    len(games),
+                    len(self.entries),
+                    sum(g.entries for g in self.entries.values()),
+                    stamp(self.synced, "%d.%m.%Y  %H:%M"),
+                )
                 if self.synced
-                else "Каталог Aurora сохраняется на ПК и доступен без подключения к консоли."
+                else tr(
+                    "Каталог Aurora сохраняется на ПК и доступен без подключения к консоли."
+                )
             )
 
     def details(self, item):
@@ -314,7 +343,7 @@ class Library(QWidget):
         game = self.entries[key]
         group = self.stats.get(key, [])
         self.dialog = d = QDialog(self)
-        d.setWindowTitle("Библиотека · " + game.name)
+        d.setWindowTitle(tr("Библиотека · ") + game.name)
         d.setStyleSheet(
             "QDialog {background:#11161e} QTextBrowser {background:#161c25;border:1px solid #29313e;border-radius:9px;padding:9px}"
         )
@@ -349,11 +378,11 @@ class Library(QWidget):
         col = QVBoxLayout()
         for field, value in (
             ("Title ID", key),
-            ("Издатель", game.publisher),
-            ("Разработка", game.developer),
-            ("Дата в Aurora", game.released),
+            (tr("Издатель"), game.publisher),
+            (tr("Разработка"), game.developer),
+            (tr("Дата в Aurora"), game.released),
             (
-                "Диски в каталоге",
+                tr("Диски в каталоге"),
                 game.discs if game.entries > 1 or game.discs != "1" else "",
             ),
         ):
@@ -365,17 +394,22 @@ class Library(QWidget):
                 col.addWidget(widget)
         description = QTextBrowser()
         description.setPlainText(
-            game.description or "Aurora не содержит описания этой игры."
+            game.description or tr("Aurora не содержит описания этой игры.")
         )
         col.addWidget(description, 1)
         if group:
             stats = label(
-                f"Запусков  {len(group)}    •    Время  {duration(playtime(group))}    •    {stamp(group[-1].start, '%d.%m.%y %H:%M')}",
+                tr(
+                    "Запусков  {0}    •    Время  {1}    •    {2}",
+                    len(group),
+                    duration(playtime(group)),
+                    stamp(group[-1].start, "%d.%m.%y %H:%M"),
+                ),
                 "activity",
             )
             col.addWidget(stats)
             temps = label(
-                "Пики в °C    "
+                tr("Пики в °C    ")
                 + "    ".join(
                     f"{n} {max(r.peaks[i] for r in group):.1f}"
                     for i, n in enumerate(SENSORS)
@@ -385,17 +419,25 @@ class Library(QWidget):
             temps.setWordWrap(True)
             col.addWidget(temps)
         else:
-            col.addWidget(label("Монитор ещё не записал запусков этой игры.", "muted"))
+            col.addWidget(
+                label(tr("Монитор ещё не записал запусков этой игры."), "muted")
+            )
         line.addLayout(col, 1)
         layout.addLayout(line, 1)
         row = QHBoxLayout()
         row.addStretch()
         if group:
-            graph = QPushButton("График последнего запуска")
+            graph = QPushButton(tr("График последнего запуска"))
             graph.clicked.connect(d.accept)
             row.addWidget(graph)
-        close = QPushButton("Закрыть")
+        close = QPushButton(tr("Закрыть"))
         close.clicked.connect(d.reject)
+        if not self.udp_only:
+            manage = QPushButton(tr("Управление игрой"))
+            manage.setIcon(icon("shield", MINT))
+            manage.clicked.connect(d.reject)
+            manage.clicked.connect(lambda: self.manage.emit(key))
+            row.addWidget(manage)
         row.addWidget(close)
         layout.addLayout(row)
 

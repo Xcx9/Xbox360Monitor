@@ -5,6 +5,7 @@ import json
 import re
 
 from backups import DRIVE
+from i18n import tr
 from Xbox360 import connection, parse
 
 VERSION = re.compile(
@@ -58,7 +59,7 @@ def read_limited(ftp, directory, name, limit):
 
     def append(block):
         if len(buf) + len(block) > limit:
-            raise ValueError("Превышен лимит чтения технического файла.")
+            raise ValueError(tr("Превышен лимит чтения технического файла."))
         buf.extend(block)
 
     try:

@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 
 from console_config import profile
 from diagnostics import GAP
+from i18n import other_language, tr
 
 ASSETS = Path(__file__).resolve().with_name("ui")
 STYLE = (
@@ -35,6 +36,16 @@ STYLE = (
 )
 MINT = "#70edb0"
 PATHS = {
+    "search": "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6",
+    "back": "M10 5l-7 7 7 7 M4 12h17",
+    "settings": "M3 6h4m4 0h10M3 18h10m4 0h4M9 3v6M15 15v6M3 12h18",
+    "refresh": "M21 10a9 9 0 0 0-16-4L3 9 M3 4v5h5 M3 14a9 9 0 0 0 16 4l2-3 M21 20v-5h-5",
+    "play": "M6 4l14 8-14 8Z",
+    "shield": "M12 2l8 3v6q0 7-8 11-8-4-8-11V5ZM8 12l3 3 5-6",
+    "link": "M8 10L5 13q-4 6 2 8 2 1 5-2l3-3M16 14l3-3q4-6-2-8-2-1-5 2L9 8M8 16l8-8",
+    "add": "M12 4v16M4 12h16",
+    "cleanup": "M3 6H21 M9 6V3H15V6 M5 6L6 21H18L19 6 M10 10V17 M14 10V17",
+    "themes": "M12 3a9 9 0 1 0 0 18q3 0 2-3t3-3q5 0 4-5T12 3z M6 12h1 M9 8h1 M14 7h1 M17 11h1",
     "store": "M3 10 L5 4 H19 L21 10 M3 10 Q5 15 9 10 Q12 15 15 10 Q19 15 21 10 M5 13 V21 H19 V13 M10 21 V16 H14 V21",
     "library": "M3 4H7V20H3Z M10 4H14V20H10Z M16 5L19 4L23 19L20 20Z",
     "monitor": "M3 3h7v8H3z M14 3h7v5h-7z M3 15h7v6H3z M14 12h7v9h-7z",
@@ -89,7 +100,7 @@ class Sidebar(QFrame):
         self.labels = []
         self.buttons = {}
         self.layout_box = box = QVBoxLayout(self)
-        box.setSpacing(3)
+        box.setSpacing(2)
         brand = QHBoxLayout()
         brand.setSpacing(10)
         badge = QLabel()
@@ -105,24 +116,56 @@ class Sidebar(QFrame):
         text.addWidget(self.subtitle)
         self.labels.extend([self.brand, self.subtitle])
         brand.addLayout(text, 1)
+        self.language = QPushButton(other_language().upper())
+        self.language.setToolTip("English / Русский")
+        self.language.setAccessibleName("English / Русский")
+        self.language.setFixedSize(44, 32)
+        self.labels.append(self.language)
+        brand.addWidget(self.language)
         self.brand_layout = brand
         box.addLayout(brand)
-        box.addSpacing(12)
+        box.addSpacing(10)
+        self.find = QPushButton()
+        self.find.setIcon(icon("search"))
+        self.find.setObjectName("find")
+        self.find.setAccessibleName(tr("Быстрый переход"))
+        self.find.setToolTip(tr("Поиск по разделам и действиям  ·  Ctrl+K"))
+        self.find.setCursor(Qt.CursorShape.PointingHandCursor)
+        box.addWidget(self.find)
+        box.addSpacing(7)
         self.group = QButtonGroup(self)
+        descriptions = {
+            0: tr("Температуры, вентилятор и графики"),
+            7: tr("Параметры Xbox, адрес и настройка UDP"),
+            8: tr("Игры из каталога Aurora"),
+            9: tr("Установка с ПК, загрузки и USB"),
+            12: tr("Место на дисках, копирование и перенос игр"),
+            11: tr("Проверка, удаление игр, DLC, TU и корзина"),
+            1: tr("Настройка FTP и просмотр файлов на Xbox"),
+            6: tr("Резервные копии сохранений"),
+            2: tr("История подключений и измерений"),
+            5: tr("Сравнение холодных запусков"),
+            3: tr("Сбои и пороги предупреждений"),
+            4: tr("Время в играх и календарь"),
+            10: tr("Скины, фоны и видео"),
+        }
         for header, pages in [
+            (tr("КОНСОЛЬ"), [(0, "monitor"), (7, "console"), (10, "themes")]),
             (
-                "КОНСОЛЬ",
+                tr("ИГРЫ И ФАЙЛЫ"),
                 [
-                    (0, "monitor"),
-                    (7, "console"),
                     (8, "library"),
                     (9, "store"),
-                    (4, "games"),
-                    (2, "sessions"),
+                    (11, "shield"),
+                    (12, "database"),
+                    (1, "files"),
+                    (6, "backups"),
                 ],
             ),
-            ("АНАЛИЗ", [(3, "diagnostics"), (5, "starts")]),
-            ("ХРАНИЛИЩЕ", [(1, "files"), (6, "backups")]),
+            (
+                tr("ИСТОРИЯ И АНАЛИЗ"),
+                [(4, "games"), (2, "sessions"), (5, "starts"), (3, "diagnostics")],
+            ),
         ]:
             pages = [(i, key) for i, key in pages if tabs.isTabEnabled(i)]
             if not pages:
@@ -143,28 +186,28 @@ class Sidebar(QFrame):
                 )
                 b.setIcon(image)
                 title = tabs.tabText(i)
-                b.setToolTip(title)
+                b.setToolTip(title + "  ·  " + descriptions[i])
                 b.setAccessibleName(title)
                 self.buttons[i] = b
                 self.group.addButton(b, i)
                 box.addWidget(b)
-            box.addSpacing(6)
+            box.addSpacing(3)
         self.group.idClicked.connect(tabs.setCurrentIndex)
         self.buttons[0].setChecked(True)
         tabs.currentChanged.connect(lambda index: self.buttons[index].setChecked(True))
         box.addStretch()
-        device = QFrame()
-        device.setObjectName("panel")
+        self.device = device = QFrame()
+        device.setObjectName("deviceCard")
         details = QVBoxLayout(device)
-        details.setContentsMargins(12, 13, 12, 13)
+        details.setContentsMargins(10, 9, 10, 9)
         details.setSpacing(5)
         line = QHBoxLayout()
         line.addWidget(glyph("console", MINT, 17))
         model = profile(ip).get("model", "Xbox 360")
         line.addWidget(label(model, "device"), 1)
         details.addLayout(line)
-        details.addWidget(label(f"UDP {port}", "small"))
-        details.addWidget(label(ip, "small"))
+        details.addWidget(label(f"{ip}  ·  {port}", "small"))
+        device.setToolTip(f"{model}  ·  {ip}  ·  UDP {port}")
         box.addWidget(device)
         self.labels.append(device)
         self.mini = glyph("console", MINT)
@@ -176,9 +219,10 @@ class Sidebar(QFrame):
         if self.compact == compact:
             return
         self.compact = compact
-        self.setFixedWidth(70 if compact else 202)
+        self.setFixedWidth(66 if compact else 222)
+        self.find.setText("" if compact else tr("   Поиск           Ctrl+K"))
         pad = 10 if compact else 14
-        self.layout_box.setContentsMargins(pad, 20, pad, 16)
+        self.layout_box.setContentsMargins(pad, 16, pad, 12)
         self.brand_layout.setSpacing(0 if compact else 10)
         self.brand_layout.setStretch(0, int(compact))
         self.brand_layout.setStretch(1, int(not compact))
@@ -186,7 +230,7 @@ class Sidebar(QFrame):
         for item in self.labels:
             item.setVisible(not compact)
         for b in self.buttons.values():
-            b.setText("" if compact else "  " + b.accessibleName())
+            b.setText("" if compact else " " + b.accessibleName())
             b.setProperty("compact", compact)
             b.style().unpolish(b)
             b.style().polish(b)
@@ -242,7 +286,7 @@ class Trend(QWidget):
         self.points = []
         self.setFixedHeight(34)
         self.setMinimumWidth(36)
-        self.setToolTip("Изменения за 2 минуты · индивидуальный масштаб")
+        self.setToolTip(tr("Изменения за 2 минуты · индивидуальный масштаб"))
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -291,6 +335,7 @@ class DataTable(QTreeWidget):
     def __init__(self):
         super().__init__()
         self.empty = None
+        self.filtered_empty = False
 
     def empty_state(self, symbol, heading, hint):
         self.empty = icon(symbol, MINT, 30), heading, hint
@@ -298,7 +343,7 @@ class DataTable(QTreeWidget):
 
     def paintEvent(self, event):
         super().paintEvent(event)
-        if self.topLevelItemCount() or not self.empty:
+        if not self.empty or (self.topLevelItemCount() and not self.filtered_empty):
             return
         image, heading, hint = self.empty
         viewport = self.viewport()

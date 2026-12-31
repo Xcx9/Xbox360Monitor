@@ -6,6 +6,8 @@ import sys
 from ipaddress import IPv4Address, IPv4Network
 from pathlib import Path
 
+from i18n import tr
+
 LAN = tuple(
     map(IPv4Network, ("192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "127.0.0.0/8"))
 )
@@ -22,7 +24,7 @@ def data_dir():
 def address(text):
     ip = IPv4Address(text.strip())
     if not any(ip in net for net in LAN):
-        raise ValueError("Укажи локальный IPv4 Xbox.")
+        raise ValueError(tr("Укажи локальный IPv4 Xbox."))
     return str(ip)
 
 
@@ -54,7 +56,7 @@ def saved_port():
 def save_udp(text, port):
     ip = address(text)
     if not 1 <= port <= 65535:
-        raise ValueError("Нужен порт от 1 до 65535.")
+        raise ValueError(tr("Нужен порт от 1 до 65535."))
     folder = data_dir()
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "udp-port.txt").write_text(str(port), encoding="ascii")

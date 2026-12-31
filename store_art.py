@@ -1,5 +1,6 @@
 """XboxUnity box art, Aurora RXEA encoding and delivery to a verified USB install."""
 
+import ftplib
 import hashlib
 import json
 import re
@@ -15,12 +16,16 @@ from PIL import Image
 
 from aurora_info import read_limited
 from catalog import MAX_DB, MAX_ROWS, catalog_db
+from i18n import tr
+from store import xex_ids
 from Xbox360 import connection, parse
 
 EMPTY = b"RXEA" + struct.pack(">I", 1) + bytes(2040)
 # A locally copied GOD container may have a language tag such as RUS.
 # Keep the title hexadecimal and the filename a single ASCII component.
-PACKAGE = re.compile(r"([0-9A-F]{8})_([0-9A-Z]{20,37})")
+# XEX jobs use the Media ID instead of a GOD container filename.
+PACKAGE = re.compile(r"([0-9A-F]{8})_([0-9A-Z]{20,37}|XEX[0-9A-F]{8})")
+XEX_KEY = re.compile(r"[0-9A-F]{8}_XEX[0-9A-F]{8}")
 IMAGE_LIMIT = 5 * 1024 * 1024
 
 
@@ -49,14 +54,14 @@ def fetch(url, limit):
     with build_opener(NoRedirect).open(req, timeout=8) as response:
         data = response.read(limit + 1)
     if len(data) > limit:
-        raise ValueError("Слишком большой ответ XboxUnity")
+        raise ValueError(tr("Слишком большой ответ XboxUnity"))
     return data
 
 
 def candidates(title):
     rows = json.loads(fetch(f"https://xboxunity.net/api/Covers/{title}", 1024 * 1024))
     if not isinstance(rows, list):
-        raise TypeError("Неверный ответ XboxUnity")
+        raise TypeError(tr("Неверный ответ XboxUnity"))
     choices = []
     for row in rows:
         if not isinstance(row, dict) or str(row.get("titleid")).upper() != title:
@@ -114,7 +119,7 @@ def encode(image):
     image.convert("RGBA").save(stream, format="DDS", pixel_format="DXT5")
     dds = stream.getvalue()
     if dds[84:88] != b"DXT5" or len(dds) != 128 + 900 * 600:
-        raise ValueError("Не удалось создать DXT5")
+        raise ValueError(tr("Не удалось создать DXT5"))
     pixels = array("H", dds[128:])
     pixels.byteswap()
     blocks = pixels.tobytes()
@@ -128,11 +133,11 @@ def read_asset(path):
     with path.open("rb") as stream:
         data = stream.read(657409)
     if len(data) != 657408 or not data.startswith(HEADER) or not any(data[2048:]):
-        raise ValueError("Ошибка формата обложки Aurora")
+        raise ValueError(tr("Ошибка формата обложки Aurora"))
     return data
 
 
-def check_covers(root, settings, titles, cancelled):
+def check_covers(root, settings, titles, cancelled, xex=None):
     """Compare local art to Aurora by title, independently of the USB outbox."""
     entries = {}
     with connection(settings) as ftp:
@@ -144,7 +149,7 @@ def check_covers(root, settings, titles, cancelled):
                 )
             ):
                 if n >= MAX_ROWS:
-                    raise ValueError("Слишком много записей в каталоге Aurora.")
+                    raise ValueError(tr("Слишком много записей в каталоге Aurora."))
                 if (
                     isinstance(value, int)
                     and isinstance(idx, int)
@@ -152,42 +157,60 @@ def check_covers(root, settings, titles, cancelled):
                 ):
                     title = f"{value & 0xFFFFFFFF:08X}"
                     entries.setdefault(title, []).append(idx)
+            if xex is not None:
+                columns = {
+                    r[1].lower() for r in db.execute("PRAGMA table_info(ContentItems)")
+                }
+                if {"mediaid", "executable", "directory"} <= columns:
+                    for value, media, path in db.execute(
+                        "SELECT TitleId,MediaId,Directory FROM ContentItems WHERE Executable='default.xex' COLLATE NOCASE"
+                    ):
+                        if not isinstance(value, int) or not isinstance(media, int):
+                            continue
+                        title = f"{value & 0xFFFFFFFF:08X}"
+                        if len(entries.get(title, ())) == 1 and xex_folder_matches(
+                            path, title
+                        ):
+                            xex[title] = f"{title}_XEX{media & 0xFFFFFFFF:08X}"
+                titles = list(dict.fromkeys([*titles, *xex]))
         for title in titles:
             if cancelled():
                 return
             if title not in entries:
-                yield title, "Нет в каталоге"
+                yield title, tr("Нет в каталоге")
                 continue
             if len(entries[title]) != 1:
-                yield title, "Несколько записей"
+                yield title, tr("Несколько записей")
                 continue
             idx = entries[title][0]
             folder = f"/Game/Data/GameData/{title}_{idx:08X}"
             data = read_limited(ftp, folder, f"GC{title}.asset", 4 * 1024 * 1024)
             if data == EMPTY:
-                state = "Пустая обложка"
+                state = tr("Пустая обложка")
             elif not data:
-                state = "Файл не прочитан"
+                state = tr("Файл не прочитан")
             else:
                 try:
                     local = read_asset(root / "covers" / "aurora" / (title + ".asset"))
                 except (ValueError, OSError):
-                    state = "Нет копии для сверки"
+                    state = tr("Нет копии для сверки")
                 else:
-                    state = "Совпадает с ПК" if data == local else "Файл отличается"
+                    state = (
+                        tr("Совпадает с ПК") if data == local else tr("Файл отличается")
+                    )
             yield title, state
 
 
-def prepare(root, title, online):
+def prepare(root, title, online, progress=None):
     if not re.fullmatch("[0-9A-F]{8}", title):
-        raise ValueError("Неверный Title ID")
+        raise ValueError(tr("Неверный Title ID"))
     asset = root / "aurora" / (title + ".asset")
     front = root / (title + ".jpg")
     png = root / (title + ".png")
     if asset.is_file() and (front.is_file() or png.is_file()):
         try:
             read_asset(asset)
-            return "Готова"
+            return tr("Готова")
         except ValueError:
             pass
     local = next(
@@ -199,16 +222,20 @@ def prepare(root, title, online):
         None,
     )
     if not local and not online:
-        return "Сеть отключена"
+        return tr("Сеть отключена")
+    if progress:
+        progress(tr("Читаю разворот") if local else tr("Поиск в XboxUnity"))
     sources = [local] if local else candidates(title)
     for source in sources:
         if not local and (root / "offline").exists():
-            return "Сеть отключена"
+            return tr("Сеть отключена")
         try:
             if local:
                 with local.open("rb") as f:
                     raw = f.read(IMAGE_LIMIT + 1)
             else:
+                if progress:
+                    progress(tr("Скачиваю на ПК"))
                 raw = fetch(source, IMAGE_LIMIT)
             if len(raw) > IMAGE_LIMIT:
                 continue
@@ -224,13 +251,15 @@ def prepare(root, title, online):
         except (OSError, ValueError, Image.DecompressionBombError, HTTPException):
             continue
     else:
-        return "Нет обложки" if not sources else "Ошибка обложки"
+        return tr("Нет обложки") if not sources else tr("Ошибка обложки")
+    if progress:
+        progress(tr("Создаю файл Aurora"))
     save(asset, encode(image))
     if not front.exists() and not png.exists():
         stream = BytesIO()
         image.crop((465, 0, 900, 600)).save(stream, format="JPEG", quality=94)
         save(front, stream.getvalue())
-    return "Готова"
+    return tr("Готова")
 
 
 def installation(data, title, container):
@@ -253,6 +282,91 @@ def installation(data, title, container):
         return f"{title}_{ids[0]:08X}"
 
 
+def xex_folder_matches(path, title):
+    if not isinstance(path, str):
+        return False
+    path = path.replace(chr(92), "/").rstrip("/")
+    root = "/Content/GAMES_FREEBOT/"
+    if not path.casefold().startswith(root.casefold()):
+        return False
+    suffix = path[len(root) :]
+    if suffix.casefold() == f"{title}/XEX".casefold():
+        return True
+    if (
+        not re.fullmatch(r"[^/\\:\x00-\x1f]{1,42}", suffix)
+        or suffix in (".", "..")
+        or suffix.endswith((".", " "))
+    ):
+        return False
+    # Also accept an older single game folder without a title suffix.
+    tagged = re.search(r"\[([a-fA-F0-9]{8})\]$", suffix)
+    return not tagged or tagged[1].upper() == title
+
+
+def xex_location(data, title, media):
+    """Match the particular edition, never a GOD entry with the same title."""
+    with catalog_db(data) as db:
+        rows = db.execute(
+            """SELECT Id,Directory,Executable FROM ContentItems
+            WHERE (TitleId & 4294967295)=? AND (MediaId & 4294967295)=?
+              AND Executable='default.xex' COLLATE NOCASE LIMIT 2""",
+            (int(title, 16), int(media, 16)),
+        ).fetchall()
+    if not rows:
+        return None
+    if len(rows) != 1:
+        raise ValueError(tr("Несколько записей XEX"))
+    idx, path, exe = rows[0]
+    if not isinstance(idx, int) or not 0 < idx <= 0xFFFFFFFF:
+        raise ValueError(tr("Неверная запись XEX"))
+    if not xex_folder_matches(path, title):
+        raise ValueError(tr("Другой путь XEX"))
+    return f"{title}_{idx:08X}", "/Usb0" + path.replace(chr(92), "/").rstrip("/"), exe
+
+
+def remote_xex_digest(ftp, location, key, progress):
+    """Hash the launch file as it arrives, retaining only a bounded header."""
+    _, directory, executable = location
+    sha = hashlib.sha256()
+    header = bytearray()
+    count = 0
+
+    def block(chunk):
+        nonlocal count
+        old = count
+        count += len(chunk)
+        if count > 0xFFFFFFFF:
+            raise ValueError(tr("Превышен размер файла XEX"))
+        if len(header) < 1024**2:
+            header.extend(chunk[: 1024**2 - len(header)])
+        sha.update(chunk)
+        if progress and count // (2**20) != old // (2**20):
+            progress(tr("Сверяю XEX · {0} МиБ", count // 2**20))
+
+    try:
+        ftp.cwd(directory)
+        ftp.retrbinary("RETR " + executable, block, blocksize=65536)
+    except ftplib.error_perm:
+        return None
+    title, media = xex_ids(BytesIO(header), count)
+    if f"{title}_XEX{media}" != key:
+        raise ValueError(tr("Другое издание XEX"))
+    return sha.hexdigest()
+
+
+def installed_xex_digest(settings, key, progress):
+    """Read-only baseline for a manually selected Xbox-only installation."""
+    with connection(settings) as ftp:
+        data = read_limited(ftp, "/Game/Data/Databases", "content.db", MAX_DB)
+        location = xex_location(data, key[:8], key[12:])
+        if not location:
+            raise ValueError(tr("Обнови список игр в Aurora и повтори сверку."))
+        digest = remote_xex_digest(ftp, location, key, progress)
+        if not digest:
+            raise ValueError(tr("Не удалось прочитать default.xex на Usb0."))
+        return digest
+
+
 def current(ftp, name):
     lines = []
     ftp.retrlines("LIST", lines.append)
@@ -266,14 +380,14 @@ def current(ftp, name):
             for line in lines
         )
     ):
-        raise ValueError("Не удалось проверить папку обложки")
+        raise ValueError(tr("Не удалось проверить папку обложки"))
     names = [(n, s) for n, _, s in entries if n.casefold() == name.casefold()]
     if not names:
         if not any(
             not folder and n.upper().endswith(name[2:].upper())
             for n, folder, _ in entries
         ):
-            raise ValueError("Нет файлов игры в GameData")
+            raise ValueError(tr("Нет файлов игры в GameData"))
         return None
     if names != [(name, "2048")]:
         return "exists"
@@ -281,43 +395,74 @@ def current(ftp, name):
 
     def append(block):
         if stream.tell() + len(block) > 2048:
-            raise ValueError("Размер обложки изменился")
+            raise ValueError(tr("Размер обложки изменился"))
         stream.write(block)
 
     ftp.retrbinary("RETR " + name, append)
     return EMPTY if stream.getvalue() == EMPTY else "exists"
 
 
-def deliver(root, settings, key, digest):
+def deliver(root, settings, key, digest, progress=None):
     match = PACKAGE.fullmatch(key)
     if not match or not re.fullmatch("[a-f0-9]{64}", digest):
-        raise ValueError("Неверный контейнер")
+        raise ValueError(tr("Неверный контейнер"))
     title, container = match.groups()
     payload = read_asset(root / "covers" / "aurora" / (title + ".asset"))
     with connection(settings) as ftp:
         data = read_limited(ftp, "/Game/Data/Databases", "content.db", MAX_DB)
-        folder = installation(data, title, container)
-        if not folder:
-            return "Жду сканирования Aurora", False
-        usb = f"/Usb0/Content/GAMES_FREEBOT/{title}/00007000"
-        game = read_limited(ftp, usb, container, 1024 * 1024)
-        if not game or hashlib.sha256(game).hexdigest() != digest:
-            return "Жду игру на USB", False
+        if progress:
+            progress(tr("Проверяю каталог Aurora"))
+        if XEX_KEY.fullmatch(key):
+            location = xex_location(data, title, container[3:])
+            if not location:
+                return tr("Жду сканирования Aurora"), False
+            folder = location[0]
+            if progress:
+                progress(tr("Проверяю default.xex"))
+            actual = remote_xex_digest(ftp, location, key, progress)
+            if actual is None:
+                return tr("Жду XEX на USB"), False
+            if actual != digest:
+                raise ValueError(tr("Копия XEX отличается"))
+        else:
+            folder = installation(data, title, container)
+            if not folder:
+                return tr("Жду сканирования Aurora"), False
+            usb = f"/Usb0/Content/GAMES_FREEBOT/{title}/00007000"
+            if progress:
+                progress(tr("Проверяю игру на USB"))
+            game = read_limited(ftp, usb, container, 1024 * 1024)
+            if not game or hashlib.sha256(game).hexdigest() != digest:
+                return tr("Жду игру на USB"), False
         path = "/Game/Data/GameData/" + folder
         name = "GC" + title + ".asset"
         ftp.cwd(path)
         old = current(ftp, name)
         if old == "exists":
-            return "Уже есть на Xbox", True
+            return tr("Уже есть на Xbox"), True
         if old == EMPTY:
             backup = root / "cover-backups" / settings[0] / (folder + ".asset")
             if not backup.exists():
                 save(backup, EMPTY)
             if backup.read_bytes() != EMPTY:
-                raise ValueError("Проверь резервную копию")
+                raise ValueError(tr("Проверь резервную копию"))
         if current(ftp, name) != old:
-            return "Обложка изменилась", False
-        ftp.storbinary("STOR " + name, BytesIO(payload), blocksize=32768)
+            return tr("Обложка изменилась"), False
+        sent = 0
+
+        def uploaded(block):
+            nonlocal sent
+            sent += len(block)
+            if progress:
+                progress(tr("Отправляю на Xbox · {0}%", sent * 100 // len(payload)))
+
+        if progress:
+            progress(tr("Отправляю на Xbox · 0%"))
+        ftp.storbinary(
+            "STOR " + name, BytesIO(payload), blocksize=32768, callback=uploaded
+        )
+        if progress:
+            progress(tr("Проверяю запись на Xbox"))
         if read_limited(ftp, path, name, len(payload)) != payload:
-            raise ValueError("Не удалось подтвердить запись обложки")
-    return "Передана на Xbox", True
+            raise ValueError(tr("Не удалось подтвердить запись обложки"))
+    return tr("Передана на Xbox"), True

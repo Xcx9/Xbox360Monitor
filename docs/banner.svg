@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="206" viewBox="0 0 1200 206" role="img" aria-labelledby="name">
+  <title id="name">Xbox 360 Monitor</title>
+  <defs>
+    <linearGradient id="back" x2="1" y2=".25"><stop stop-color="#111c23"/><stop offset="1" stop-color="#0d2726"/></linearGradient>
+    <linearGradient id="mint" x2=".35" y2="1"><stop stop-color="#98ffcb"/><stop offset="1" stop-color="#40d898"/></linearGradient>
+    <pattern id="grid" width="42" height="39" patternUnits="userSpaceOnUse"><path d="M0 39V0H42" stroke="#92ffcc" opacity=".19" fill="none"/></pattern>
+  </defs>
+  <rect width="1200" height="206" fill="url(#back)" rx="20"/>
+  <rect x="735" y="12" width="441" height="182" fill="url(#grid)"/>
+  <g transform="translate(49 51) scale(2.2)">
+    <rect x="1" y=".5" width="46" height="46" rx="12" fill="url(#mint)"/>
+    <path d="M8 25h8l5-13 6 22 5-13h8" stroke="#0c251b" stroke-width="3.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <g font-family="DejaVu Sans, sans-serif">
+    <text x="192" y="107" fill="#f3f8fa" font-size="52" font-weight="700">Xbox 360 Monitor</text>
+    <text x="195" y="149" fill="#90eec8" font-weight="600" font-size="19" letter-spacing="3">DASHLAUNCH  +  AURORA</text>
+  </g>
+  <g stroke-width="4" fill="none" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M720 136L749 132 791 133 821 113 857 108 885 79 921 81 951 56 983 62 1011 51 1041 55 1073 44 1101 48 1141 39" stroke="#74f6b8"/>
+    <path d="M720 153L751 152 789 138 819 142 856 131 888 107 923 111 954 95 986 101 1012 85 1045 87 1078 79 1110 89 1141 78" stroke="#6cc9ff"/>
+    <path d="M720 178L752 172 791 174 822 163 856 160 890 151 924 157 957 144 991 145 1023 134 1051 131 1081 134 1107 122 1141 126" stroke="#b995ff"/>
+  </g>
+  <circle cx="1141" cy="39" r="6" fill="#74f6b8"/><circle cx="1141" cy="78" r="6" fill="#6cc9ff"/><circle cx="1141" cy="126" r="6" fill="#b995ff"/>
+</svg>

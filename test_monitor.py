@@ -266,10 +266,12 @@ class Integration(unittest.TestCase):
     def test_udp_only(self):
         w = Window(self.root / "isolated.sqlite3", port=0, udp_only=True)
         self.assertFalse(w.tabs.isTabEnabled(w.tabs.indexOf(w.store)))
+        self.assertTrue(w.remote_button.isHidden())
+        self.assertNotIn("Пульт Xbox", [a[0] for a in w.palette_dialog.actions])
         self.addCleanup(w.close)
         self.assertFalse(w.covers.online or w.games.online.isEnabled())
         self.assertFalse(hasattr(w.specs, "from_file"))
-        for page in (w.files, w.backups):
+        for page in (w.files, w.backups, w.themes, w.maintenance, w.storage):
             self.assertFalse(w.tabs.isTabEnabled(w.tabs.indexOf(page)))
         with patch.object(w.backups, "observe") as observe:
             w.accept_packet(w.ip, game_frame(), 1037)
@@ -430,6 +432,29 @@ class Integration(unittest.TestCase):
             self.assertEqual(page.view.topLevelItem(0).text(5), "Проверено")
             self.assertTrue(page.toggle.isEnabled())
 
+    def test_xex_store_and_usb(self):
+        from test_xex import make_xex
+
+        page = self.w.store
+        self.w.tabs.setCurrentWidget(page)
+        root = self.root.resolve() / "Games"
+        make_xex(root)
+        page.set_sources([root])
+        self.wait_for(lambda: not page.worker and not page.art.job)
+        row = page.view.topLevelItem(0)
+        self.assertIn("XEX", row.text(0))
+        self.assertEqual(row.text(5), "Нужна сверка")
+        page.verify.click()
+        self.wait_for(lambda: not page.worker)
+        self.assertEqual(page.view.topLevelItem(0).text(5), "Проверено")
+        self.assertFalse(page.toggle.isEnabled())
+        with patch("usb_install.volumes", return_value=[]):
+            page.to_usb.click()
+            self.wait_for(lambda: not page.usb.worker)
+            self.assertEqual(len(page.usb.selected()), 1)
+            self.assertEqual(page.usb.selected()[0].kind, "Игра XEX")
+            page.usb.close()
+
     def test_store_page(self):
         from store import StoreServer
         from test_store import make_game
@@ -441,6 +466,15 @@ class Integration(unittest.TestCase):
         page.set_sources([self.root / "Games"])
         self.wait_for(lambda: page.worker is None)
         self.assertEqual(page.view.topLevelItemCount(), 1)
+        page.search.setText("does-not-exist")
+        self.assertTrue(page.view.filtered_empty)
+        self.assertIsNone(page.current_game())
+        self.assertFalse(page.verify.isEnabled())
+        page.search.setText("415608cb")
+        self.assertFalse(page.view.filtered_empty)
+        self.assertEqual(page.current_game().title_id, "415608CB")
+        self.assertTrue(page.verify.isEnabled())
+        page.search.clear()
         with patch(
             "store_ui.StoreServer", side_effect=lambda *args: StoreServer(*args, port=0)
         ):
@@ -549,7 +583,8 @@ class Integration(unittest.TestCase):
             )
             dialog.close()
 
-    def test_sidebar(self):
+    @patch("theme_ui.Themes.load")
+    def test_sidebar(self, _load):
         w = self.w
         for width, compact in [(1216, False), (900, True), (1200, False)]:
             w.resize(width, 720)
@@ -565,6 +600,89 @@ class Integration(unittest.TestCase):
                 self.assertTrue(button.isChecked())
             w.tabs.setCurrentIndex(0)
             self.assertTrue(w.rail.buttons[0].isChecked())
+
+    def test_find_actions_and_page_history(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        w = self.w
+        w.rail.find.click()
+        self.app.processEvents()
+        dialog = w.palette_dialog
+        self.assertTrue(dialog.isVisible())
+        dialog.search.setText("Корзина")
+        self.assertEqual(dialog.entries.currentItem().text(), "Корзина")
+        QTest.keyClick(dialog.search, Qt.Key.Key_Return)
+        self.app.processEvents()
+        self.assertIs(w.tabs.currentWidget(), w.maintenance)
+        self.assertTrue(w.maintenance.trash())
+        self.assertIsNone(w.maintenance.worker)
+        self.assertTrue(w.maintenance.filters.buttons[-1].isChecked())
+        self.assertFalse(w.trends[0].isVisible())
+        w.maintenance.filters.buttons[2].click()
+        self.assertEqual(w.maintenance.filter.currentIndex(), 2)
+        w.tabs.setCurrentWidget(w.library)
+        w.back.click()
+        self.assertIs(w.tabs.currentWidget(), w.maintenance)
+        w.back.click()
+        self.assertEqual(w.tabs.currentIndex(), 0)
+        self.assertTrue(w.trends[0].isVisible())
+        self.assertFalse(w.back.isVisible())
+        w.open_palette()
+        dialog.search.setText("random phrase without matches")
+        dialog.choose()
+        self.assertTrue(dialog.isVisible())
+        dialog.close()
+
+    def test_remote_and_find_shortcuts(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        w = self.w
+        w.activateWindow()
+        self.app.processEvents()
+        QTest.keyClick(w, Qt.Key.Key_K, Qt.KeyboardModifier.ControlModifier)
+        self.app.processEvents()
+        self.assertTrue(w.palette_dialog.isVisible())
+        search = w.palette_dialog.search
+        search.setText("Пульт")
+        QTest.keyClick(search, Qt.Key.Key_Return)
+        self.app.processEvents()
+        remote = w.maintenance.remote
+        self.assertTrue(remote.isVisible())
+        self.assertFalse(remote.enabled_pad.isChecked())
+        remote.enabled_pad.click()
+        remote.ftp()
+        self.assertFalse(remote.enabled_pad.isChecked())
+        self.assertIs(w.tabs.currentWidget(), w.files)
+        self.assertIsNone(w.files.worker)
+        self.assertEqual(w.tabs.indexOf(w.files), 1)
+
+    def test_dashboard_modes_and_small_window(self):
+        w = self.w
+        self.assertTrue(w.welcome.isVisible())
+        w.accept_packet(LOCAL, FRAME)
+        self.assertFalse(w.welcome.isVisible())
+        w.chart_modes.buttons[1].click()
+        w.periods.buttons[2].click()
+        self.assertTrue(w.chart.fan_mode)
+        self.assertEqual(w.span.currentData(), 900)
+        self.assertTrue(w.chart_modes.buttons[1].isChecked())
+        self.assertTrue(w.periods.buttons[2].isChecked())
+        w.resize(900, 690)
+        w.archive.click()
+        self.app.processEvents()
+        self.assertTrue(w.span.isVisible())
+        self.assertTrue(w.end.isVisible())
+        self.assertFalse(w.periods.buttons[0].isVisible())
+        w.span.setCurrentIndex(0)
+        w.live.click()
+        self.assertTrue(w.periods.buttons[0].isChecked())
+        self.assertFalse(w.span.isVisible())
+        w.manage_game("415608CB")
+        self.assertEqual(w.maintenance.search.text(), "415608CB")
+        self.assertTrue(w.remote_button.isVisible())
+        self.assertIsNone(w.files.worker)
 
     def test_trends(self):
         w = self.w
@@ -701,7 +819,7 @@ class Integration(unittest.TestCase):
         (folder / "test.bin").write_bytes(FRAME)
         auth = DummyAuthorizer()
         auth.add_user(
-            "tester", "local", str(folder.parent), perm="elrw" if writable else "elr"
+            "tester", "local", str(folder.parent), perm="elrwfdm" if writable else "elr"
         )
 
         class ReadOnly(FTPHandler):
@@ -723,6 +841,114 @@ class Integration(unittest.TestCase):
         self.addCleanup(thread.join, 2)
         self.addCleanup(stop.set)
         return folder, (LOCAL, str(port), "tester", "local")
+
+    def test_bridge_controls(self):
+        from bridge_client import Snapshot
+
+        w = self.w
+        p = w.storage
+        w.tabs.setCurrentWidget(p)
+        for field, value in zip(w.files.fields, (LOCAL, "21", "test", "test")):
+            field.setText(value)
+        self.assertTrue(p.ping.isHidden())
+        response = Snapshot(5, {"Hdd1": (1000, 100)}, {"Usb0": "Нет диска"})
+        with (
+            patch("bridge_client.probe", return_value=response) as probe,
+            patch.object(w.maintenance, "show_text") as report,
+        ):
+            p.source.setCurrentIndex(2)
+            self.assertFalse(p.ping.isHidden())
+            probe.assert_not_called()
+            p.ping.click()
+            self.assertIs(p.worker, w.files.worker)
+            self.wait_for(lambda: p.worker is None)
+            self.assertIn("ответ №5", p.status.text())
+            self.assertIn("Usb0", report.call_args.args[1])
+            probe.assert_called_once()
+            p.source.setCurrentIndex(0)
+            self.assertTrue(p.ping.isHidden())
+            self.assertIsNone(w.files.worker)
+
+    def test_storage_ui(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        from test_store import make_game
+
+        folder, settings = self.start_ftp(writable=True)
+        header, _ = make_game(folder.parent / "Hdd1/Content/0000000000000000")
+        (folder.parent / "Usb0").mkdir()
+        w = self.w
+        for field, value in zip(w.files.fields, settings):
+            field.setText(value)
+        p = w.storage
+        w.tabs.setCurrentWidget(p)
+        p.scan_button.click()
+        self.assertIs(w.files.worker, p.worker)
+        self.wait_for(lambda: not p.worker)
+        self.assertEqual(p.table.topLevelItemCount(), 1, p.status.text())
+        self.assertIn("неизвестны", p.summary.text())
+        self.assertEqual(p.destination.currentText(), "Usb0")
+        p.search.setText("absent")
+        self.assertEqual(p.table.topLevelItemCount(), 0)
+        p.search.clear()
+        self.app.processEvents()
+        QTest.mouseClick(p.map, Qt.MouseButton.LeftButton, pos=p.map.rect().center())
+        self.assertTrue(p.move.isEnabled())
+        with patch("storage_ui.confirm", return_value=False) as dialog:
+            p.move.click()
+            self.assertIn("Проверь вручную", dialog.call_args.args[2])
+        self.assertIsNone(p.worker)
+        self.assertTrue(header.exists())
+        with patch("storage_ui.confirm", return_value=True):
+            p.move.click()
+        self.assertIsNotNone(w.files.worker)
+        self.wait_for(lambda: not p.worker)
+        self.assertIn("Исходник в корзине", p.status.text())
+        self.assertIsNone(w.files.worker)
+        self.assertFalse(header.exists())
+        self.assertEqual(p.table.topLevelItemCount(), 0)
+        p.drive.setCurrentText("Usb0")
+        self.assertEqual(p.table.topLevelItemCount(), 1)
+        p.choose("Корзина")
+        self.assertIs(w.tabs.currentWidget(), w.maintenance)
+        self.assertEqual(w.maintenance.table.topLevelItemCount(), 1)
+
+    def test_console_maintenance_ui(self):
+        from test_store import make_game
+
+        folder, settings = self.start_ftp(writable=True)
+        header, part = make_game(folder.parent / "Usb0/Content/GAMES_FREEBOT")
+        part.write_bytes(b"")
+        w = self.w
+        for field, value in zip(w.files.fields, settings):
+            field.setText(value)
+        page = w.maintenance
+        w.tabs.setCurrentWidget(page)
+        page.scan_button.click()
+        self.assertIsNotNone(w.files.worker)
+        self.wait_for(lambda: not page.worker)
+        self.assertIsNone(w.files.worker)
+        page.filter.setCurrentIndex(2)
+        self.assertEqual(page.table.topLevelItemCount(), 1, page.status.text())
+        page.table.setCurrentItem(page.table.topLevelItem(0))
+        self.assertTrue(page.remove.isEnabled())
+        self.assertFalse(page.play.isEnabled())
+        with patch("console_ui.confirm", return_value=False):
+            page.remove.click()
+        self.assertIsNone(page.worker)
+        self.assertTrue(header.exists())
+        with patch("console_ui.confirm", return_value=True):
+            page.remove.click()
+            self.wait_for(lambda: not page.worker)
+            self.assertFalse(header.exists(), page.status.text())
+            page.filter.setCurrentIndex(5)
+            self.assertEqual(page.table.topLevelItemCount(), 1)
+            page.table.setCurrentItem(page.table.topLevelItem(0))
+            page.restore.click()
+            self.wait_for(lambda: not page.worker)
+        self.assertTrue(header.exists(), page.status.text())
+        self.assertTrue(part.exists())
 
     def test_cover_window_reads_without_install_and_restores_result(self):
         from PIL import Image
@@ -768,7 +994,7 @@ class Integration(unittest.TestCase):
         art.prepared["54540861"] = "Готова"
         art.enqueue("54540861_0123456789ABCDEF1234", "a" * 64)
         self.assertEqual(self.w.cover_button.text(), "Обложки · 1")
-        self.assertEqual(dialog.rows["54540861"].text(2), "Жду сканирования Aurora")
+        self.assertEqual(dialog.rows["54540861"].text(2), "В очереди на Xbox")
         self.assertEqual(dialog.rows["54540861"].text(3), "Не проверено")
 
     def test_store_delivery_after_scan(self):
@@ -927,6 +1153,19 @@ class Integration(unittest.TestCase):
         page.dialog.accept()
         self.assertEqual(w.tabs.currentIndex(), 0)
         w.tabs.setCurrentWidget(page)
+        page.details(page.shelf.item(0))
+        from PySide6.QtWidgets import QPushButton
+
+        next(
+            b
+            for b in page.dialog.findChildren(QPushButton)
+            if b.text() == "Управление игрой"
+        ).click()
+        self.assertIs(w.tabs.currentWidget(), w.maintenance)
+        self.assertEqual(w.maintenance.search.text(), "454109EE")
+        self.assertIsNone(w.files.worker)
+        w.back.click()
+        self.assertIs(w.tabs.currentWidget(), page)
         dbfile.write_bytes(b"truncated")
         page.fetch(settings)
         self.wait_for(lambda: w.files.worker is None)
@@ -994,6 +1233,688 @@ class Integration(unittest.TestCase):
         self.assertIsNone(w.files.worker)
         self.assertIn(LOCAL, specs.ftp_status.text())
 
+    def test_full_background_shortcut_and_destination(self):
+        from io import BytesIO
+
+        from PIL import Image
+
+        from full_background import FullBackground
+        from live_themes import thumbnail
+        from themes import background_catalog
+
+        folder, settings = self.start_ftp(writable=True)
+        skins = folder.parent / "Game/Skins"
+        skins.mkdir(parents=True)
+        original = skins / "Full background.xzp"
+        original.write_bytes(b"keep")
+        page = self.w.themes
+        for field, value in zip(self.w.files.fields, settings):
+            field.setText(value)
+        sample = BytesIO()
+        Image.new("RGB", (320, 180), "red").save(sample, "JPEG")
+        with (
+            patch("theme_ui.media_preview", side_effect=OSError),
+            patch("theme_ui.download", return_value=sample.getvalue()),
+            patch("theme_ui.background_catalog", return_value=background_catalog()[:2]),
+            patch(
+                "theme_ui.layer_preview",
+                return_value=[thumbnail(Image.new("RGB", (120, 68), "green"))],
+            ),
+            patch(
+                "full_background.build_full", return_value=b"synthetic skin"
+            ) as assemble,
+        ):
+            self.w.tabs.setCurrentWidget(page)
+            self.wait_for(lambda: page.loader is None)
+            page.search.setText("full background")
+            self.assertTrue(page.pick_full.isVisible())
+            self.assertEqual(page.title.text(), "Full Background XM")
+            self.assertIn("Theme", page.caption.text())
+            self.assertIn("Full Background XM", page.apply_hint.text())
+            page.install.click()
+            self.wait_for(lambda: page.worker is None)
+            choice = assemble.call_args.args[1]
+            self.assertEqual(choice, FullBackground())
+            self.assertEqual((skins / choice.name).read_bytes(), b"synthetic skin")
+            page.list.setCurrentRow(page.list.currentRow() + 1)
+            self.assertEqual(page.title.text(), "Full Background")
+            page.pick_full.click()
+            self.assertEqual(page.title.text(), choice.menu)
+            page.pick_full.click()
+            self.wait_for(lambda: page.loader is None)
+            self.assertTrue(page.backgrounds.isChecked())
+            self.assertTrue(page.full.isHidden())
+            self.assertIn("Theme", page.apply_hint.text())
+            (folder.parent / "Game/User/Backgrounds").mkdir(parents=True)
+            for i in range(2):
+                page.list.setCurrentRow(i)
+                page.install.click()
+                self.wait_for(lambda: page.worker is None)
+                picture = page.pictures[i]
+                self.assertEqual(
+                    (
+                        folder.parent / "Game/User/Backgrounds" / picture.name
+                    ).read_bytes(),
+                    picture.data,
+                )
+            self.assertEqual(assemble.call_count, 1)
+            self.assertEqual(len(list(skins.iterdir())), 2)
+            page.live.click()
+            self.wait_for(lambda: not page.loader and not page.motion)
+            self.assertTrue(page.full.isVisible())
+            page.full.click()
+            self.assertIn("XM Full", page.apply_hint.text())
+            self.assertNotIn(choice.menu, page.apply_hint.text())
+            page.full.click()
+            self.assertIn("MatrixCodeNoMusic", page.apply_hint.text())
+            self.assertEqual(original.read_bytes(), b"keep")
+
+    def test_live_selection_ignores_stale_preview(self):
+        from PIL import Image
+
+        from live_themes import thumbnail
+
+        page = self.w.themes
+        started = threading.Event()
+        frames = [
+            thumbnail(Image.new("RGB", (120, 68), color)) for color in ("cyan", "blue")
+        ]
+
+        def load(root, palette, progress):
+            if palette.menu == "MatrixCodeNoMusic":
+                started.set()
+                for i in range(100):
+                    time.sleep(0.005)
+                    progress("test", i, 100)
+            return frames
+
+        with (
+            patch("theme_ui.media_preview", side_effect=OSError),
+            patch("theme_ui.layer_preview", side_effect=load),
+        ):
+            page.live.click()
+            self.w.tabs.setCurrentWidget(page)
+            self.wait_for(lambda: started.is_set())
+            page.list.setCurrentRow(2)
+            page.list.setCurrentRow(3)
+            self.wait_for(lambda: not page.motion and not page.loader)
+            self.assertIn("Halo", page.caption.text())
+            self.assertTrue(page.timer.isActive())
+            self.w.tabs.setCurrentIndex(0)
+            self.assertFalse(page.timer.isActive())
+            self.w.tabs.setCurrentWidget(page)
+            self.assertTrue(page.timer.isActive())
+            page.list.setCurrentRow(0)
+            page.skins.click()
+            self.wait_for(lambda: not page.motion and not page.loader)
+            self.assertFalse(page.timer.isActive())
+            self.assertIn("Skin", page.apply_hint.text())
+
+    def test_live_video_install(self):
+        from PIL import Image
+
+        from live_themes import thumbnail
+        from test_live_themes import template, video_file
+
+        folder, settings = self.start_ftp(writable=True)
+        skins = folder.parent / "Game/Skins"
+        skins.mkdir(parents=True)
+        page = self.w.themes
+        for field, value in zip(self.w.files.fields, settings):
+            field.setText(value)
+        path = video_file(self.root / "test.mp4")
+        frames = [thumbnail(Image.new("RGB", (128, 72), c)) for c in ("red", "blue")]
+        with (
+            patch("theme_ui.media_preview", side_effect=OSError),
+            patch("theme_ui.layer_preview", return_value=frames),
+            patch("theme_ui.QFileDialog.getOpenFileName", return_value=(str(path), "")),
+            patch("live_themes.load_template", return_value=template()),
+        ):
+            page.live.click()
+            self.w.tabs.setCurrentWidget(page)
+            self.wait_for(lambda: page.loader is None and page.motion is None)
+            self.assertTrue(page.timer.isActive())
+            self.assertEqual(page.list.count(), 5)
+            page.pause.click()
+            self.assertFalse(page.timer.isActive())
+            page.pause.click()
+            self.assertTrue(page.timer.isActive())
+            page.list.setCurrentRow(3)
+            self.wait_for(lambda: page.motion is None)
+            self.assertIn("Halo", page.caption.text())
+            for start in (0, 0.5):
+                page.start_at.setValue(start)
+                page.video.click()
+                self.wait_for(lambda: page.worker is None)
+                self.assertEqual(len(page.frames), 51, page.status.text())
+                self.assertIn(page.video_skin.menu, page.apply_hint.text())
+                self.assertEqual(page.list.count(), 6)
+            self.assertFalse(list(skins.iterdir()))
+            page.install.click()
+            self.assertIs(page.worker, self.w.files.worker)
+            self.wait_for(lambda: page.worker is None)
+            dest = skins / page.video_skin.name
+            self.assertEqual(dest.read_bytes(), page.video_skin.data)
+            self.assertIsNone(self.w.files.worker)
+            page.install.click()
+            self.wait_for(lambda: page.worker is None)
+            self.assertIn("уже на Xbox", page.status.text())
+            dest.write_bytes(b"unrelated")
+            page.install.click()
+            self.wait_for(lambda: page.worker is None)
+            self.assertEqual(dest.read_bytes(), b"unrelated")
+            page.skins.click()
+            self.wait_for(lambda: not page.loader and not page.motion)
+            self.assertFalse(page.timer.isActive())
+            self.assertTrue(page.pause.isHidden())
+
+    def test_background_catalog_and_custom_upload(self):
+        from io import BytesIO
+
+        from PIL import Image
+
+        from themes import background_catalog
+
+        folder, settings = self.start_ftp(writable=True)
+        dest = folder.parent / "Game/User/Backgrounds"
+        dest.mkdir(parents=True)
+        w, page = self.w, self.w.themes
+        for field, value in zip(w.files.fields, settings):
+            field.setText(value)
+        sample = BytesIO()
+        Image.new("RGB", (321, 180), "red").save(sample, "JPEG")
+        with (
+            patch("theme_ui.download", return_value=sample.getvalue()),
+            patch("theme_ui.background_catalog", return_value=background_catalog()[:3]),
+        ):
+            page.backgrounds.click()
+            w.tabs.setCurrentWidget(page)
+            self.wait_for(lambda: page.loader is None)
+        page.search.setText("assassin's creed rogue")
+        self.assertIn("Rogue", page.title.text())
+        self.assertIn("Theme", page.apply_hint.text())
+        self.assertNotIn("Restart", page.apply_hint.text())
+        chosen = page.pictures[page.list.currentRow()]
+        self.assertTrue(page.install.isEnabled())
+        page.install.click()
+        self.assertIs(page.worker, w.files.worker)
+        self.wait_for(lambda: page.worker is None)
+        self.assertIn("Фон передан", page.status.text())
+        self.assertEqual((dest / chosen.name).read_bytes(), chosen.data)
+        self.assertIsNone(w.files.worker)
+        page.install.click()
+        self.wait_for(lambda: page.worker is None)
+        self.assertIn("уже на Xbox", page.status.text())
+        user = self.root / "private.png"
+        Image.new("RGB", (110, 240), "blue").save(user)
+        original = user.read_bytes()
+        with patch(
+            "theme_ui.QFileDialog.getOpenFileName", return_value=(str(user), "")
+        ):
+            page.pick.click()
+            self.wait_for(lambda: page.worker is None)
+        self.assertIn("Своя", page.title.text())
+        self.assertNotIn("private", page.custom.name)
+        self.assertIn(page.custom.name, page.apply_hint.text())
+        self.assertTrue(page.install.isEnabled())
+        page.install.click()
+        self.wait_for(lambda: page.worker is None)
+        self.assertEqual((dest / page.custom.name).read_bytes(), page.custom.data)
+        self.assertEqual(user.read_bytes(), original)
+        (dest / page.custom.name).write_bytes(b"other")
+        page.install.click()
+        self.wait_for(lambda: page.worker is None)
+        self.assertIn("отличается", page.status.text())
+        self.assertEqual((dest / page.custom.name).read_bytes(), b"other")
+        self.assertEqual(len(list(dest.iterdir())), 2)
+        with patch("theme_ui.media_preview", side_effect=OSError):
+            page.skins.click()
+            self.wait_for(lambda: page.loader is None)
+        self.assertIn("Skin", page.apply_hint.text())
+        self.assertTrue(page.pick.isHidden())
+
+    def test_background_offline_and_cancel(self):
+        from PIL import Image
+
+        from themes import deliver_background
+
+        folder, settings = self.start_ftp(writable=True)
+        dest = folder.parent / "Game/User/Backgrounds"
+        dest.mkdir(parents=True)
+        page = self.w.themes
+        with patch("theme_ui.download", side_effect=OSError):
+            page.backgrounds.click()
+            self.w.tabs.setCurrentWidget(page)
+            self.wait_for(lambda: page.loader is None)
+        self.assertFalse(page.install.isEnabled())
+        self.assertIn("недоступен", page.preview.text())
+        path = self.root / "local.png"
+        path.write_bytes(b"bad")
+        with patch(
+            "theme_ui.QFileDialog.getOpenFileName", return_value=(str(path), "")
+        ):
+            page.pick.click()
+            self.wait_for(lambda: page.worker is None)
+            self.assertFalse(page.install.isEnabled())
+            Image.new("RGB", (120, 80), "green").save(path)
+            page.pick.click()
+            self.wait_for(lambda: page.worker is None)
+        self.assertTrue(page.install.isEnabled())
+
+        def cancel(stage, done, total):
+            if stage == "Сверка с Xbox":
+                raise InterruptedError
+
+        with self.assertRaises(InterruptedError):
+            deliver_background(settings, page.custom, cancel)
+        self.assertFalse(list(dest.iterdir()))
+
+    def test_theme_community_and_saved_ftp(self):
+        from test_themes import sample
+        from themes import media_catalog
+
+        folder, settings = self.start_ftp(writable=True)
+        skins = folder.parent / "Game/Skins"
+        skins.mkdir(parents=True)
+        w, page = self.w, self.w.themes
+        config = self.root / "private.txt"
+        config.write_text(
+            "\n".join(
+                f"{key}: {value}"
+                for key, value in zip(("IP", "Port", "Login", "Password"), settings)
+            )
+        )
+        w.store.art.configure(config)
+        with patch("theme_ui.media_preview", side_effect=OSError):
+            w.tabs.setCurrentWidget(page)
+            self.wait_for(lambda: page.loader is None)
+        self.assertEqual(page.credentials(), settings)
+        self.assertEqual(page.list.count(), len(media_catalog()) + 1)
+        self.assertIn("Black Flag", page.apply_hint.text())
+        self.assertTrue(page.accent.isHidden())
+        page.search.setText("not-in-catalog")
+        self.assertFalse(page.install.isEnabled())
+        page.search.setText("halo 4")
+        self.assertIn("«Halo»", page.apply_hint.text())
+        self.assertTrue(page.install.isEnabled())
+        self.assertIn("BACK", page.apply_hint.text())
+        chosen = page.accent.currentData()
+        doc, data = sample()
+        from dataclasses import replace
+
+        from themes import parse_catalog
+
+        asset = replace(
+            chosen, size=len(data), sha=parse_catalog(doc)[0].colors["Blue"].sha
+        )
+        page.accent.setItemData(0, asset)
+        with (
+            patch(
+                "themes.media_catalog",
+                return_value=[
+                    replace(page.palettes[page.list.currentRow()], colors={"": asset})
+                ],
+            ),
+            patch("themes.fetch", return_value=data) as fetch,
+        ):
+            page.install.click()
+            self.assertIs(w.files.worker, page.worker)
+            self.wait_for(lambda: page.worker is None)
+            self.assertIn("Halo%204.xzp", fetch.call_args.args[0])
+            self.assertEqual((skins / "Halo 4.xzp").read_bytes(), data)
+            self.assertIsNone(w.files.worker)
+
+    def xex_fixture(self):
+        from PIL import Image
+
+        from store import xex_package
+        from store_art import EMPTY
+        from test_xex import make_xex
+
+        folder, settings = self.start_ftp(writable=True)
+        self.w.files.configured = settings
+        launch, _ = make_xex(self.root)
+        game = xex_package(launch)
+        dbdir = folder.parent / "Game/Data/Databases"
+        dbdir.mkdir(parents=True)
+        db = sqlite3.connect(dbdir / "content.db")
+        self.addCleanup(db.close)
+        db.execute(
+            "CREATE TABLE ContentItems(Id INTEGER PRIMARY KEY, TitleId,MediaId,Directory,Executable)"
+        )
+        path = r"\Content\GAMES_FREEBOT\Test Game [415608CB]"
+        db.execute(
+            "INSERT INTO ContentItems VALUES(57,0x415608CB,0x01234567,?,'default.xex')",
+            (path,),
+        )
+        db.execute(
+            "INSERT INTO ContentItems VALUES(56,0x415608CB,0x01234567,?,'not.xex')",
+            (path,),
+        )
+        db.commit()
+        dest = (
+            folder.parent
+            / "Usb0"
+            / path.replace(chr(92), "/").strip("/")
+            / "default.xex"
+        )
+        dest.parent.mkdir(parents=True)
+        dest.write_bytes(launch.read_bytes())
+        cover = folder.parent / "Game/Data/GameData/415608CB_00000039/GC415608CB.asset"
+        cover.parent.mkdir(parents=True)
+        cover.write_bytes(EMPTY)
+        local = self.root / "covers"
+        local.mkdir(exist_ok=True)
+        Image.new("RGB", (900, 600), "blue").save(local / "415608CB-full.jpg")
+        return game, db, dest, cover, settings
+
+    def test_xex_discovery_and_send_without_pc_game(self):
+        from store_art import EMPTY
+
+        game, db, _, cover, _ = self.xex_fixture()
+        db.execute("DELETE FROM ContentItems WHERE Id=56")
+        db.commit()
+        art = self.w.store.art
+        dialog = self.w.cover_window
+        dialog.present()
+        self.assertTrue(dialog.verify.isEnabled())
+        dialog.verify.click()
+        self.wait_for(lambda: not art.check)
+        self.assertEqual(art.xex, {game.title_id: game.key})
+        self.assertEqual(cover.read_bytes(), EMPTY)
+        self.assertFalse(art.pending)
+        self.assertTrue(dialog.send_xex.isVisible())
+        dialog.send_xex.click()
+        self.wait_for(lambda: not art.job)
+        self.assertEqual(
+            art.results[game.title_id][1], "Передана на Xbox", dialog.message.text()
+        )
+        self.assertEqual(
+            cover.read_bytes(),
+            (self.root / "covers/aurora/415608CB.asset").read_bytes(),
+        )
+        self.assertEqual(
+            (
+                self.root / "cover-backups" / LOCAL / "415608CB_00000039.asset"
+            ).read_bytes(),
+            EMPTY,
+        )
+        self.assertFalse(art.pending)
+        self.assertIsNone(self.w.files.worker)
+
+    def test_xex_cover_local_request_retry_and_restart(self):
+        from store_art import EMPTY
+        from store_queue import ArtQueue
+
+        game, _db, dest, cover, _settings = self.xex_fixture()
+        original = dest.read_bytes()
+        dest.write_bytes(original + b"changed")
+        page = self.w.store
+        page.games = [game]
+        art = page.art
+        art.refresh(page.games)
+        self.wait_for(lambda: not art.job)
+        dialog = self.w.cover_window
+        dialog.present()
+        self.assertTrue(dialog.send_xex.isVisible())
+        dialog.send_xex.click()
+        self.wait_for(lambda: not art.job)
+        self.assertIn(game.key, art.pending)
+        self.assertEqual(art.status[game.key], "Копия XEX отличается")
+        self.assertEqual(cover.read_bytes(), EMPTY)
+        art.wakeup.stop()
+        dest.write_bytes(original)
+        restored = ArtQueue(self.root, LOCAL, self.w.library)
+        restored.restore()
+        self.wait_for(lambda: not restored.job)
+        self.assertFalse(restored.pending)
+        self.assertEqual(restored.results[game.title_id][1], "Передана на Xbox")
+        self.assertEqual(
+            cover.read_bytes(),
+            (self.root / "covers/aurora/415608CB.asset").read_bytes(),
+        )
+        cover.write_bytes(b"custom")
+        restored.enqueue(game.key, art.pending[game.key], immediate=True)
+        self.wait_for(lambda: not restored.job)
+        self.assertEqual(restored.results[game.title_id][1], "Уже есть на Xbox")
+        self.assertEqual(cover.read_bytes(), b"custom")
+
+    def test_xex_rejects_bad_metadata_and_paths(self):
+        import hashlib
+
+        from store_art import EMPTY, deliver, prepare
+
+        game, db, dest, cover, settings = self.xex_fixture()
+        self.assertEqual(prepare(self.root / "covers", game.title_id, False), "Готова")
+        digest = hashlib.sha256(dest.read_bytes()).hexdigest()
+
+        def send():
+            return deliver(self.root, settings, game.key, digest)
+
+        db.execute("UPDATE ContentItems SET MediaId=0 WHERE Id=57")
+        db.commit()
+        self.assertEqual(send(), ("Жду сканирования Aurora", False))
+        db.execute(
+            "UPDATE ContentItems SET MediaId=0x01234567, Directory='/Content/GAMES_FREEBOT/../x' WHERE Id=57"
+        )
+        db.commit()
+        with self.assertRaisesRegex(ValueError, "Другой путь"):
+            send()
+        db.execute(
+            "UPDATE ContentItems SET Directory='/Content/GAMES_FREEBOT/415608CB/XEX' WHERE Id=57"
+        )
+        db.commit()
+        self.assertEqual(send(), ("Жду XEX на USB", False))
+        legacy = dest.parent.parent / "415608CB/XEX/default.xex"
+        legacy.parent.mkdir(parents=True)
+        raw = bytearray(dest.read_bytes())
+        raw[76] = 0x42
+        legacy.write_bytes(raw)
+        with self.assertRaisesRegex(ValueError, "Другое издание"):
+            send()
+        legacy.write_bytes(dest.read_bytes())
+        db.execute("UPDATE ContentItems SET Executable='default.xex' WHERE Id=56")
+        db.commit()
+        with self.assertRaisesRegex(ValueError, "Несколько записей"):
+            send()
+        self.assertEqual(cover.read_bytes(), EMPTY)
+        db.execute("DELETE FROM ContentItems WHERE Id=56")
+        db.commit()
+        self.assertEqual(send(), ("Передана на Xbox", True))
+
+    def test_cover_states_and_retry(self):
+        w = self.w
+        art = w.store.art
+        dialog = w.cover_window
+        title = "545407D8"
+        key = title + "_" + "1" * 20
+        art.titles = [title]
+        art.prepared[title] = "Готова"
+        art.record(title, "Пустая обложка")
+        dialog.present()
+        self.assertEqual(dialog.rows[title].text(2), "Нет отправки")
+        self.assertFalse(dialog.retry.isEnabled())
+        self.assertIn("не запланирована", dialog.hint.text())
+        art.enqueue(key, "1" * 64)
+        self.assertIn("через", dialog.hint.text())
+        art.status[key] = "Жду игру на USB"
+        art.changed.emit()
+        self.assertIn("Usb0", dialog.hint.text())
+        dialog.retry.click()
+        self.assertIn("FTP", dialog.rows[title].text(2))
+        self.assertFalse(dialog.retry.isEnabled())
+        w.files.configured = (LOCAL, "21", "tester", "dummy")
+        events = []
+        art.changed.connect(lambda: events.append(dialog.rows[title].text(2)))
+
+        def upload(root, settings, key, digest, progress):
+            progress("Отправляю на Xbox · 42%")
+            progress("Проверяю запись на Xbox")
+            return "Передана на Xbox", True
+
+        with patch("store_queue.deliver", side_effect=upload):
+            art.pump()
+            self.wait_for(lambda: not art.job)
+        self.assertIn("Отправляю на Xbox · 42%", events)
+        self.assertIn("Проверяю запись на Xbox", events)
+        self.assertEqual(dialog.rows[title].text(3), "Передана на Xbox")
+        self.assertFalse(art.pending)
+        art.prepared[title] = "Ошибка обложки"
+        art.retry[title] = time.monotonic() + 120
+        art.changed.emit()
+        self.assertTrue(dialog.retry.isEnabled())
+        self.assertIn("Повтор через", dialog.hint.text())
+
+        def prepare(root, title, online, progress):
+            progress("Скачиваю на ПК")
+            return "Готова"
+
+        with patch("store_queue.prepare", side_effect=prepare):
+            dialog.retry.click()
+            self.wait_for(lambda: not art.job)
+        self.assertIn("Скачиваю на ПК", events)
+        self.assertFalse(art.pending)
+
+    def test_theme_install_from_catalog(self):
+        from test_themes import sample
+
+        folder, settings = self.start_ftp(writable=True)
+        skins = folder.parent / "Game/Skins"
+        skins.mkdir(parents=True)
+        w, page = self.w, self.w.themes
+        doc, data = sample()
+        with patch("themes.fetch", side_effect=[doc, data]) as fetch:
+            page.source.setCurrentIndex(1)
+            w.rail.buttons[w.tabs.indexOf(page)].click()
+            self.wait_for(lambda: page.loader is None)
+            self.assertEqual(page.accent.currentText(), "Blue")
+            for field, value in zip(w.files.fields, ("127.0.0.2", *settings[1:])):
+                field.setText(value)
+            page.install.click()
+            self.assertIsNone(page.worker)
+            self.assertIn("FTP", page.status.text())
+            w.files.fields[0].setText(LOCAL)
+            page.install.click()
+            self.wait_for(lambda: page.worker is None)
+            self.assertIn("Тема установлена", page.status.text())
+            name = page.accent.currentData().name
+            self.assertEqual((page.root / name).read_bytes(), data)
+            self.assertEqual((skins / name).read_bytes(), data)
+            page.install.click()
+            self.wait_for(lambda: page.worker is None)
+            self.assertIn("уже установлена", page.status.text())
+            (skins / name).rename(skins / name.lower())
+            (skins / name.lower()).write_bytes(b"existing")
+            page.install.click()
+            self.wait_for(lambda: page.worker is None)
+            self.assertIn("отличается", page.status.text())
+            self.assertEqual(list(skins.iterdir()), [skins / name.lower()])
+            self.assertEqual((skins / name.lower()).read_bytes(), b"existing")
+            self.assertEqual(fetch.call_count, 2)
+
+    def test_theme_interruption_cleans_temp(self):
+        from test_themes import sample
+        from themes import deliver, parse_catalog
+
+        folder, settings = self.start_ftp(writable=True)
+        skins = folder.parent / "Game/Skins"
+        skins.mkdir(parents=True)
+        doc, data = sample()
+        asset = parse_catalog(doc)[0].colors["Blue"]
+
+        def cancel(stage, done, total):
+            if stage == "Сверка с Xbox":
+                raise InterruptedError
+
+        with self.assertRaises(InterruptedError):
+            deliver(settings, asset, data, cancel)
+        self.assertFalse(list(skins.iterdir()))
+
+    def test_ftp_remember_restore_and_forget(self):
+        import ftp_profile
+        from console_config import saved_ip
+        from files import Files
+
+        _, settings = self.start_ftp()
+        files = self.w.files
+        with (
+            patch("console_config.data_dir", return_value=self.root),
+            patch("ftp_profile.vault") as vault,
+        ):
+            store = vault.return_value
+            for field, value in zip(files.fields, settings):
+                field.setText(value)
+            files.connect_button.click()
+            self.wait_for(lambda: files.worker is None)
+            self.assertEqual(saved_ip(), LOCAL)
+            self.assertTrue(ftp_profile.enabled(LOCAL))
+            store.set_password.assert_called_once()
+            store.get_password.return_value = store.set_password.call_args.args[-1]
+            self.assertNotIn(settings[-1], ftp_profile.marker(LOCAL).read_text())
+            reopened = Files()
+            reopened.restore_ftp()
+            self.wait_for(lambda: reopened.worker is None)
+            self.assertEqual(reopened.credentials(), settings)
+            self.assertEqual(reopened.settings, settings)
+            self.assertTrue(reopened.refresh.isEnabled())
+            self.assertEqual(reopened.tree.topLevelItemCount(), 1)
+            store.set_password.assert_called_once()
+            reopened.fields[0].setText("127.0.0.2")
+            self.assertEqual(reopened.credentials()[3], "")
+            self.assertFalse(reopened.forget.isEnabled())
+            reopened.fields[0].setText(LOCAL)
+            reopened.forget.click()
+            self.wait_for(lambda: reopened.worker is None)
+            self.assertFalse(ftp_profile.enabled(LOCAL))
+            self.assertIsNone(reopened.configured)
+            self.assertEqual(reopened.credentials(), DEFAULT)
+            self.assertEqual(saved_ip(), LOCAL)
+            store.delete_password.assert_called_once_with(
+                ftp_profile.service(LOCAL), "ftp"
+            )
+            reopened.restore_ftp()
+            self.assertIsNone(reopened.worker)
+
+    def test_ftp_offline_and_locked_vault(self):
+        import ftp_profile
+        from files import Files
+
+        settings = (LOCAL, "2121", "tester", "secret-demo-ftp")
+        files = Files()
+        with (
+            patch("console_config.data_dir", return_value=self.root),
+            patch("ftp_profile.vault") as vault,
+            patch("files.request") as request,
+        ):
+            store = vault.return_value
+            for field, value in zip(files.fields, settings):
+                field.setText(value)
+            request.side_effect = TimeoutError()
+            files.connect_button.click()
+            self.wait_for(lambda: not files.worker)
+            store.set_password.assert_not_called()
+            self.assertFalse(ftp_profile.enabled(LOCAL))
+            ftp_profile.remember(settings)
+            store.get_password.return_value = store.set_password.call_args.args[-1]
+            files.restore_ftp()
+            self.wait_for(lambda: not files.worker)
+            self.assertEqual(files.credentials(), settings)
+            self.assertIsNone(files.settings)
+            self.assertTrue(ftp_profile.enabled(LOCAL))
+            store.set_password.side_effect = RuntimeError(settings[-1])
+            request.side_effect = None
+            request.return_value = []
+            files.connect_button.click()
+            self.wait_for(lambda: not files.worker)
+            self.assertEqual(files.settings, settings)
+            self.assertIn("Не удалось запомнить", files.status.text())
+            self.assertNotIn(settings[-1], files.status.text())
+            for path in self.root.glob("*"):
+                if path.is_file():
+                    self.assertNotIn(settings[-1].encode(), path.read_bytes())
+            with self.assertRaises(ftp_profile.ProfileError):
+                ftp_profile.restore("127.0.0.2")
+
     def test_ftp(self):
         _folder, settings = self.start_ftp()
         w = self.w
@@ -1001,6 +1922,7 @@ class Integration(unittest.TestCase):
         files = w.files
         for field, value in zip(files.fields, settings):
             field.setText(value)
+        files.remember.setChecked(False)
         files.connect_button.click()
         w.accept_packet(LOCAL, FRAME)
         self.wait_for(lambda: files.worker is None)
@@ -1009,6 +1931,12 @@ class Integration(unittest.TestCase):
         files.open_item()
         self.wait_for(lambda: files.worker is None)
         self.assertEqual(files.path, ("My Games",))
+        files.tree.setCurrentItem(files.tree.topLevelItem(0))
+        files.search.setText("hidden")
+        self.assertTrue(files.tree.filtered_empty)
+        self.assertFalse(files.copy.isEnabled())
+        files.search.setText("TEST")
+        self.assertFalse(files.tree.filtered_empty)
         files.tree.setCurrentItem(files.tree.topLevelItem(0))
         dest = self.root / "copy.bin"
         with patch("files.QFileDialog.getSaveFileName", return_value=(str(dest), "")):

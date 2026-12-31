@@ -1,59 +1,52 @@
-<p align="center">
-  <img src="ui/xbox360monitor.svg" width="82" alt="">
-</p>
+![Xbox 360 Monitor](docs/banner.svg)
 
-<h1 align="center">Xbox 360 Monitor</h1>
+<p align="center"><a href="README.md">English</a> · <a href="README.ru.md">Русский</a></p>
 
 <p align="center">
-  Температуры Xbox 360 в реальном времени, статистика игр и резервные копии сохранений на ПК.
+  <a href="https://github.com/Xcx9/Xbox360Monitor/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/Xcx9/Xbox360Monitor?style=flat-square&amp;color=22865a&amp;label=release"></a>
+  <a href="https://github.com/Xcx9/Xbox360Monitor/actions/workflows/build.yml"><img alt="Build and tests" src="https://github.com/Xcx9/Xbox360Monitor/actions/workflows/build.yml/badge.svg?branch=main"></a>
+  <img alt="Windows x64 and Linux" src="https://img.shields.io/badge/Windows_x64_%C2%B7_Linux-263442?style=flat-square">
+  <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-22865a?style=flat-square"></a>
 </p>
 
-<p align="center">
-  <a href="https://github.com/Xcx9/Xbox360Monitor/releases/latest"><img alt="Последний релиз" src="https://img.shields.io/github/v/release/Xcx9/Xbox360Monitor?style=flat-square&amp;color=22865a&amp;label=release"></a>
-  <a href="https://github.com/Xcx9/Xbox360Monitor/actions/workflows/build.yml"><img alt="Тесты на Linux и Windows" src="https://github.com/Xcx9/Xbox360Monitor/actions/workflows/build.yml/badge.svg?branch=main"></a>
-  <img alt="Windows x64 и Linux" src="https://img.shields.io/badge/Windows_x64_%C2%B7_Linux-263442?style=flat-square">
-</p>
+**See what your Xbox 360 was doing just before a freeze.** Watch four temperature sensors on your PC, mark the moment with **Ctrl+M** and open it again from history. With Aurora you can also check incomplete installs, manage storage and back up your saves.
 
-<p align="center">
-  <a href="https://github.com/Xcx9/Xbox360Monitor/releases/latest"><strong>Скачать для Windows</strong></a> ·
-  <a href="#linux">Установить на Linux</a> ·
-  <a href="docs/guide.md">Руководство</a> ·
-  <a href="https://github.com/Xcx9/Xbox360Monitor/issues">Сообщить об ошибке</a>
-</p>
+[**Download for Windows**](https://github.com/Xcx9/Xbox360Monitor/releases/latest) · [Install on Linux](#linux) · [First connection](#first-connection) · [Report a bug](https://github.com/Xcx9/Xbox360Monitor/issues/new/choose)
 
-![График температур CPU, GPU, EDRAM и материнской платы за пять минут](docs/preview.png)
+[![Live temperature charts, game checks and a drive map with simulated readings](docs/tour.gif)](docs/demo/monitor.png)
 
-## Возможности
+*Simulated data in the desktop app. [Full-size dashboard](docs/demo/monitor.png) · [Download the 22-second demo](https://github.com/Xcx9/Xbox360Monitor/releases/download/v0.2.0/Xbox360Monitor-demo.mp4)*
 
-**Наблюдай за консолью во время игры.** Монитор показывает четыре датчика и целевое значение вентилятора. Если игра зависла, нажми **Отметить сбой**. Позже можно открыть этот момент на графике и посмотреть, как менялась температура перед зависанием.
+## What you can do
 
-| Раздел | Что можно сделать |
+| Start here | Try this |
 | --- | --- |
-| [Запуски](docs/guide.md#сравнение-холодных-запусков) | Сравнить первые пять минут двух запусков на одном графике. |
-| [Статистика игр](docs/guide.md#обложки-и-игровая-статистика) | Посмотреть время в каждой игре, число запусков, средние и пиковые температуры. |
-| [Библиотека](docs/guide.md#библиотека-aurora) | Найти игру в каталоге Aurora, посмотреть обложку и историю запусков. |
-| [Локальный магазин](docs/guide.md#локальный-магазин) | Проверить свои копии игр и установить их на USB с ПК или через скрипт для Aurora. |
-| [Копии сохранений](docs/guide.md#резервные-копии-сохранений) | Автоматически сохранять изменения в ZIP на ПК при возврате в Aurora и проверять архивы. |
+| Monitoring | Track CPU, GPU, EDRAM, motherboard and fan target. Review sessions and compare the first five minutes of two starts. |
+| Manage games | Find missing GOD parts, inspect XEX headers and review possible duplicates. Check files over FTP and restore selected packages from Trash. |
+| Storage | See which games take up space. Copy between HDD and USB with SHA-256 verification. A move sends the original to Trash after verification. |
+| Save backups | Save changes to ZIP on the PC when you return to Aurora. Verify the archive before changing anything on the console. |
+| Library and Store | Browse the Aurora library. Check your own local GOD and XEX files and prepare a USB install. Games are not included. |
+| Aurora themes | Browse skins and backgrounds, or make a background from your own image or short MP4 clip. |
 
-| Сравнение двух запусков | Игровая статистика |
-| :---: | :---: |
-| [![Прогрев процессора при двух запусках](docs/compare.png)](docs/compare.png) | [![Время в играх и температуры по каждой игре](docs/stats.png)](docs/stats.png) |
+| [Inspect game files](docs/demo/management.png) | [Explore storage](docs/demo/storage.png) |
+| --- | --- |
+| [![An install missing a Data file](docs/demo/management.png)](docs/demo/management.png) | [![Game sizes on a drive map](docs/demo/storage.png)](docs/demo/storage.png) |
+| [Compare starts](docs/compare.png) | [See game statistics](docs/stats.png) |
+| [![Two CPU temperature curves](docs/compare.png)](docs/compare.png) | [![Playtime and temperatures per title](docs/stats.png)](docs/stats.png) |
 
-*На скриншотах показаны демонстрационные данные.*
+## Installation
 
-## Установка
-
-Для мониторинга нужна Xbox 360 с **DashLaunch** и включённой рассылкой температур. Компьютер и консоль должны быть в одной локальной сети. Для библиотеки, просмотра файлов и копирования сохранений понадобится **Aurora** с включённым FTP-сервером.
+You need a modified Xbox 360 with **DashLaunch temperature broadcasts** enabled and a PC on the same local network. File operations also need the **Aurora FTP Server** module.
 
 ### Windows x64
 
-1. Скачай `Xbox360Monitor-Windows-x64.zip` из [последнего релиза](https://github.com/Xcx9/Xbox360Monitor/releases/latest).
-2. Распакуй архив целиком. Оставь папку `_internal` рядом с приложением.
-3. Запусти **Xbox360Monitor.exe**. Устанавливать Python отдельно не нужно.
+1. Download `Xbox360Monitor-Windows-x64.zip` from [Releases](https://github.com/Xcx9/Xbox360Monitor/releases/latest).
+2. Extract the entire archive. Keep `_internal` beside `Xbox360Monitor.exe`.
+3. Run **Xbox360Monitor.exe**. Python is bundled.
 
 ### Linux
 
-Для запуска из исходников понадобятся Git и Python 3.12 с модулем `venv`.
+With Git, Python 3.12 and the venv module installed, run
 
 ```bash
 git clone https://github.com/Xcx9/Xbox360Monitor.git
@@ -63,23 +56,32 @@ python3 -m venv .venv
 ./run.sh
 ```
 
-[Настройка Linux Mint и зависимостей Qt](docs/guide.md#установка-в-чистом-окружении-linux) · [Сборка для Windows](docs/guide.md#windows-x64)
+## First connection
 
-## Первое подключение
+1. Press **BACK** in Aurora to see your console's IP. Enter it in Monitor and match the DashLaunch UDP port (default `7030`). Both settings are saved on this PC.
+2. Wait for the first packet. The graph updates as readings arrive. History stays in a local SQLite database. Use `--udp-only` for monitoring without FTP and cover downloads.
+3. For file access, open **Aurora files** and connect with your FTP credentials. Leave **Remember FTP and connect on startup** enabled to save the profile in Windows Credential Manager or Linux Secret Service. **Forget FTP** removes the credentials.
+4. Use **Ctrl+K** to find a page or action. Select **RU** or **EN** in the sidebar to change language after restart.
 
-1. Открой Aurora на Xbox и нажми **BACK**, чтобы посмотреть IP-адрес консоли.
-2. Введи этот адрес в мониторе и укажи UDP-порт рассылки DashLaunch. По умолчанию используется `7030`.
-3. Дождись первого пакета. Для графиков достаточно UDP. История измерений хранится на этом компьютере в SQLite.
-4. Для доступа к файлам открой **Файлы Aurora**, введи порт, логин и пароль FTP и нажми **Подключиться**.
+> [!IMPORTANT]
+> Use FTP only on a trusted LAN. Credentials travel in clear text. Back up your saves before managing files. Review each scan result. Missing drives or different directory layouts can make installed games look missing. Permanent deletion from Trash cannot be undone.
 
-> [!TIP]
-> Если нужны только температуры и история, запусти приложение с параметром `--udp-only`. Для FTP используй доверенную локальную сеть, поскольку пароль передаётся без шифрования.
+## FAQ
 
-## Помощь
+**Do I need a new console plugin?** No. DashLaunch handles telemetry. FTP alone can list packages and their sizes. Total and free capacity need a supported XBDM connection or [experimental XMBridge](xmbridge/README.md).
 
-- [Настройка FTP и параметры запуска](docs/guide.md#подключение-по-ftp)
-- [Диагностика и отметки сбоев](docs/guide.md#диагностика)
-- [Установка игр на USB](docs/guide.md#установка-напрямую-на-usb)
-- [Запуск тестов](docs/guide.md#тесты)
+**Why is the graph empty?** Check the sender IP and UDP port under **Console info**, enable broadcasts in DashLaunch, close other receivers and check local firewall rules.
 
-Если столкнулся с ошибкой, [создай issue](https://github.com/Xcx9/Xbox360Monitor/issues) и укажи версию программы, ОС и шаги для воспроизведения. Перед отправкой убери со скриншотов и из журналов адреса, данные профиля и пароли.
+**Does a clean scan guarantee a game will boot?** No. Structural checks catch common problems. Use **Verify files** to read files and compare with a matching local copy where available.
+
+**Can I switch languages before setup?** The desktop app uses your system locale on first launch. Set `XM_LANGUAGE=en` or `XM_LANGUAGE=ru` to override it.
+
+## Roadmap and feedback
+
+The first priority is testing XMBridge drive reporting on hardware. Later experiments may include free RAM, on-screen notifications and drive-to-drive copies on the console. The current prototype ships as source only and has **not been verified on hardware**.
+
+[Open an issue](https://github.com/Xcx9/Xbox360Monitor/issues/new/choose) with your OS, version and steps to reproduce. Remove console addresses, profile details and passwords first. If the app helped you track down a problem, a GitHub star helps others find it.
+
+[Detailed guide in Russian](docs/guide.md) · [Contributing](CONTRIBUTING.md) · [MIT license for Xcx9's code](LICENSE) · [xsdk notice](xmbridge/LICENSE.xsdk)
+
+Independent homebrew project. Third-party software, themes and artwork retain their own licenses.

@@ -7,6 +7,7 @@ from contextlib import closing, contextmanager
 from dataclasses import astuple, dataclass
 
 from aurora_info import read_limited
+from i18n import tr
 from Xbox360 import connection
 from XboxTemp import TITLES
 
@@ -29,7 +30,7 @@ class Game:
 @contextmanager
 def catalog_db(data):
     if not data.startswith(b"SQLite format 3\0") or len(data) > MAX_DB:
-        raise ValueError("Нет читаемой базы Aurora content.db.")
+        raise ValueError(tr("Нет читаемой базы Aurora content.db."))
     with closing(sqlite3.connect(":memory:")) as db:
         db.deserialize(data)
         db.execute("PRAGMA trusted_schema=OFF")
@@ -40,9 +41,9 @@ def catalog_db(data):
         if not db.execute(
             "SELECT 1 FROM sqlite_schema WHERE name='ContentItems' AND type='table'"
         ).fetchone():
-            raise ValueError("В базе Aurora нет таблицы ContentItems.")
+            raise ValueError(tr("В базе Aurora нет таблицы ContentItems."))
         if db.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
-            raise ValueError("Копия content.db повреждена. Повтори чтение.")
+            raise ValueError(tr("Копия content.db повреждена. Повтори чтение."))
         yield db
 
 
@@ -56,7 +57,7 @@ def parse_catalog(data):
         games = {}
         for index, (title, *fields, disc, total) in enumerate(rows):
             if index >= MAX_ROWS:
-                raise ValueError("Слишком много записей в каталоге Aurora.")
+                raise ValueError(tr("Слишком много записей в каталоге Aurora."))
             if not isinstance(title, int) or not -2147483648 <= title <= 4294967295:
                 continue
             key = f"{title & 0xFFFFFFFF:08X}"
@@ -93,7 +94,7 @@ def parse_catalog(data):
                 ", ".join(map(str, sorted(numbers))),
             )
         if not games:
-            raise ValueError("Каталог пуст. Предыдущий список сохранён.")
+            raise ValueError(tr("Каталог пуст. Предыдущий список сохранён."))
         return [
             g if g.name else Game(g.key, TITLES.get(g.key, g.key), *astuple(g)[2:])
             for g in games.values()
@@ -107,13 +108,15 @@ def read_catalog(settings):
         return parse_catalog(data)
     except sqlite3.Error as exc:
         raise ValueError(
-            "Не удалось прочитать базу Aurora. Повтори после завершения сканирования игр."
+            tr(
+                "Не удалось прочитать базу Aurora. Повтори после завершения сканирования игр."
+            )
         ) from exc
 
 
 def save_catalog(db, ip, games):
     if not games:
-        raise ValueError("Каталог пуст.")
+        raise ValueError(tr("Каталог пуст."))
     now = time.time()
     with db:
         db.execute("DELETE FROM library WHERE ip=?", (ip,))

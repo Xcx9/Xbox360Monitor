@@ -8,8 +8,9 @@ from pathlib import Path
 
 import libtorrent as lt
 
-from downloads import ERRORS, MAX_META, choices
-from store import Part
+from downloads import ERRORS, MAX_META, Choice, choices
+from i18n import tr
+from store import Part, XexPackage
 from store_art import save
 
 
@@ -20,12 +21,18 @@ def fingerprint(part):
         st.st_ino,
         st.st_mtime_ns,
     ) != part.identity or st.st_size != part.size:
-        raise ValueError("Файл изменился. Обнови список.")
+        raise ValueError(tr("Файл изменился. Обнови список."))
     return [part.size, *part.identity, st.st_ctime_ns]
 
 
 def key(path):
     return hashlib.sha256(os.fsencode(os.path.normcase(path))).hexdigest()
+
+
+def inventory(game):
+    # Per-file stamps alone cannot detect a removed file in an unpacked game.
+    paths = sorted(key(p.path) for p in game.parts)
+    return hashlib.sha256("".join(paths).encode("ascii")).hexdigest()
 
 
 class Checks:
@@ -37,7 +44,7 @@ class Checks:
         if self.path.exists():
             records = json.loads(self.path.read_bytes())
             if not isinstance(records, dict):
-                raise ValueError("Повреждён журнал проверки.")
+                raise ValueError(tr("Повреждён журнал проверки."))
             self.records = records
 
     def result(self, part):
@@ -45,34 +52,44 @@ class Checks:
         if record is None:
             return None
         if record["stamp"] != fingerprint(part):
-            return "Изменён"
-        return "Ошибка" if record["bad"] else "Проверено"
+            return tr("Изменён")
+        return tr("Ошибка") if record["bad"] else tr("Проверено")
 
     def status(self, game):
         header = game.parts[-1]
         record = self.records.get(key(header.path))
         if not record or "base" not in record:
             return None
+        if isinstance(game, XexPackage) and record.get("inventory") != inventory(game):
+            return tr("Повторить"), tr("Состав папки XEX изменился. Нажми «Проверить».")
         states = [self.result(p) for p in game.parts]
-        if not all(state in ("Проверено", "Ошибка") for state in states):
-            return "Повторить", "Файлы изменились после сверки. Нажми «Проверить»."
+        if not all(state in (tr("Проверено"), tr("Ошибка")) for state in states):
+            return tr("Повторить"), tr(
+                "Файлы изменились после сверки. Нажми «Проверить»."
+            )
         bad, total = record["base"]
         failed = [
-            p.path.name for p, state in zip(game.parts, states) if state == "Ошибка"
+            p.path.name for p, state in zip(game.parts, states) if state == tr("Ошибка")
         ]
         combined, checked = record.get("combined", (bad, total))
         summary = (
-            f" Игра и дополнения: несовпадений {combined} из {checked}."
+            tr(" Игра и дополнения: несовпадений {0} из {1}.", combined, checked)
             if checked > total
             else ""
         )
         if failed or bad:
-            names = ", ".join(failed[:3]) + (" и другие" if len(failed) > 3 else "")
+            names = ", ".join(failed[:3]) + (tr(" и другие") if len(failed) > 3 else "")
             return (
-                f"Ошибок · {bad}",
-                f"В игре не совпало блоков {bad} из {total} ({names}).{summary} Перепроверь раздачу в торрент-клиенте, докачай файлы и повтори сверку.",
+                tr("Ошибок · {0}", bad),
+                tr(
+                    "В игре не совпало блоков {0} из {1} ({2}).{3} Перепроверь раздачу в торрент-клиенте, докачай файлы и повтори сверку.",
+                    bad,
+                    total,
+                    names,
+                    summary,
+                ),
             )
-        return "Проверено", f"Все блоки игры совпали ({total}).{summary}"
+        return tr("Проверено"), tr("Все блоки игры совпали ({0}).{1}", total, summary)
 
 
 def locations(game):
@@ -106,6 +123,33 @@ def match(game, path):
         return None
     files = info.files()
     header = game.parts[-1].path
+    if isinstance(game, XexPackage):
+        if not 1 <= files.num_files() <= 50000:
+            return None
+        root = header.parent.parent
+        expected = {p.path for p in game.parts}
+        indices = []
+        for i in range(files.num_files()):
+            flags = files.file_flags(i)
+            if flags & files.flag_pad_file:
+                continue
+            path = Path(files.file_path(i))
+            if (
+                path.anchor
+                or ".." in path.parts
+                or flags & files.flag_symlink
+                or root / path not in expected
+            ):
+                return None
+            expected.remove(root / path)
+            indices.append(i)
+        if not expected:
+            return (
+                info,
+                root,
+                Choice(str(header.relative_to(root)), tuple(indices), game.size),
+            )
+        return None
     for option in choices(info):
         if option.title != game.title_id or Path(option.path).name != header.name:
             continue
@@ -127,7 +171,7 @@ def find_manifest(game, selected=None, cancelled=lambda: False):
     for folder in locations(game):
         for path in folder.glob("*.torrent"):
             if cancelled():
-                raise InterruptedError("Сверка остановлена.")
+                raise InterruptedError(tr("Сверка остановлена."))
             try:
                 result = match(game, path)
                 if result:
@@ -144,21 +188,20 @@ def verify(game, manifest, checks, progress=lambda *_: None, cancelled=lambda: F
     parts = {p.path: p for p in game.parts}
     indices = set(option.indices)
     extras = {i for i, _ in option.extras}
+    header = game.parts[-1].path
+    folder = header.parent if isinstance(game, XexPackage) else header.parents[1]
     selected = {}
     stamps = {}
     pieces = set()
     for i in indices | extras:
         path = root / files.file_path(i)
-        if (
-            not path.is_relative_to(game.parts[-1].path.parents[1])
-            or path.resolve() != path
-        ):
-            raise ValueError("Недопустимый путь в комплекте.")
+        if not path.is_relative_to(folder) or path.resolve() != path:
+            raise ValueError(tr("Недопустимый путь в комплекте."))
         if i in extras and not path.is_file():
             continue
         part = parts.get(path) or Part.from_path(path, 2**32 - 1)
         if part.size != files.file_size(i):
-            raise ValueError(f"{path.name}: неверный размер.")
+            raise ValueError(tr("{0}: неверный размер.", path.name))
         selected[i] = part
         stamps[i] = fingerprint(part)
         offset = files.file_offset(i)
@@ -189,16 +232,20 @@ def verify(game, manifest, checks, progress=lambda *_: None, cancelled=lambda: F
                 continue
             if i not in selected:
                 raise ValueError(
-                    f"Для проверки блока {piece + 1} нужен соседний файл {Path(files.file_path(i)).name}. Проверь раздачу в клиенте."
+                    tr(
+                        "Для проверки блока {0} нужен соседний файл {1}. Проверь раздачу в клиенте.",
+                        piece + 1,
+                        Path(files.file_path(i)).name,
+                    )
                 )
             with selected[i].open() as source:
                 source.seek(span.offset)
                 while left:
                     if cancelled():
-                        raise InterruptedError("Сверка остановлена.")
+                        raise InterruptedError(tr("Сверка остановлена."))
                     block = source.read(min(left, 1024 * 1024))
                     if not block:
-                        raise ValueError("Файл оборвался при проверке.")
+                        raise ValueError(tr("Файл оборвался при проверке."))
                     digest.update(block)
                     left -= len(block)
         if digest.digest() != info.hash_for_piece(piece):
@@ -214,12 +261,14 @@ def verify(game, manifest, checks, progress=lambda *_: None, cancelled=lambda: F
     records = checks.records.copy()
     for i, part in selected.items():
         if fingerprint(part) != stamps[i] or part.path.resolve() != part.path:
-            raise ValueError("Файл изменился во время сверки.")
+            raise ValueError(tr("Файл изменился во время сверки."))
         records[key(part.path)] = {"stamp": stamps[i], "bad": failed[i]}
     records[key(game.parts[-1].path)]["base"] = [len(bad & base), len(base)]
     records[key(game.parts[-1].path)]["combined"] = [len(bad), len(pieces)]
+    if isinstance(game, XexPackage):
+        records[key(header)]["inventory"] = inventory(game)
     if cancelled():
-        raise InterruptedError("Сверка остановлена.")
+        raise InterruptedError(tr("Сверка остановлена."))
     save(checks.path, json.dumps(records).encode())
     checks.records = records
     return len(bad), len(pieces)

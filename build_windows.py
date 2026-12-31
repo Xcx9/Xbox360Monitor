@@ -43,7 +43,8 @@ def main():
         check=True,
     )
     folder = ROOT / "dist/Xbox360Monitor"
-    shutil.copy2("README.md", folder)
+    for doc in ("README.md", "README.ru.md", "LICENSE"):
+        shutil.copy2(doc, folder)
     shutil.copytree("aurora/XMStore", folder / "XMStore", dirs_exist_ok=True)
     subprocess.run(
         [str(folder / "Xbox360Monitor.exe"), "--smoke-test"],

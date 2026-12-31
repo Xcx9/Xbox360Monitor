@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 
 from appearance import label
 from downloads import ERRORS, MAX_META, RESERVE, Downloads, gib, selection
+from i18n import tr
 from review import tree
 
 ROLE = Qt.ItemDataRole.UserRole
@@ -39,7 +40,7 @@ def button(text, slot, primary=False):
 class SelectGames(QDialog):
     def __init__(self, parent, task):
         super().__init__(parent)
-        self.setWindowTitle("Выбор игр")
+        self.setWindowTitle(tr("Выбор игр"))
         self.resize(690, 410)
         self.opts = task.options()
         self.free = shutil.disk_usage(task.root).free
@@ -48,32 +49,36 @@ class SelectGames(QDialog):
         heading.setTextFormat(Qt.TextFormat.PlainText)
         heading.setWordWrap(True)
         layout.addWidget(heading)
-        self.table = tree(["Игры GOD", "Title ID", "Размер"], [360, 110])
+        self.table = tree([tr("Игры GOD"), "Title ID", tr("Размер")], [360, 110])
         known = {g.key for g in parent.store.games}
         for opt in self.opts:
             present = opt.title + "_" + Path(opt.path).name.upper() in known
-            name = opt.name + ("  ·  Уже на ПК" if present else "")
+            name = opt.name + (tr("  ·  Уже на ПК") if present else "")
             row = QTreeWidgetItem([name, opt.title, gib(opt.size)])
             row.setCheckState(0, YES if len(self.opts) == 1 and not present else NO)
             row.setToolTip(0, opt.path)
             self.table.addTopLevelItem(row)
         layout.addWidget(self.table)
-        self.addons = QCheckBox("Скачать также DLC и обновления для установки на USB")
+        self.addons = QCheckBox(
+            tr("Скачать также DLC и обновления для установки на USB")
+        )
         self.addons.setVisible(any(opt.extras for opt in self.opts))
         self.addons.toggled.connect(self.update_selection)
         layout.addWidget(self.addons)
         self.summary = label("", "muted")
         layout.addWidget(self.summary)
         note = label(
-            "При установке на USB монитор сверит типы пакетов и идентификаторы игр. Пока идёт загрузка, клиент обменивается частями файлов с другими участниками BitTorrent. Им виден твой IP.",
+            tr(
+                "При установке на USB монитор сверит типы пакетов и идентификаторы игр. Пока идёт загрузка, клиент обменивается частями файлов с другими участниками BitTorrent. Им виден твой IP."
+            ),
             "small",
         )
         note.setWordWrap(True)
         layout.addWidget(note)
         row = QHBoxLayout()
         row.addStretch()
-        row.addWidget(button("Отмена", self.reject))
-        self.start = button("Скачать", self.accept, True)
+        row.addWidget(button(tr("Отмена"), self.reject))
+        self.start = button(tr("Скачать"), self.accept, True)
         row.addWidget(self.start)
         layout.addLayout(row)
         self.table.itemChanged.connect(self.update_selection)
@@ -89,8 +94,8 @@ class SelectGames(QDialog):
         _, size = selection(items, self.paths, self.addons.isChecked())
         fits = size + RESERVE <= self.free
         self.summary.setText(
-            f"Выбрано · {gib(size)}    Свободно · {gib(self.free)}"
-            + ("" if fits else "    Не хватает места с запасом 256 МиБ")
+            tr("Выбрано · {0}    Свободно · {1}", gib(size), gib(self.free))
+            + ("" if fits else tr("    Не хватает места с запасом 256 МиБ"))
         )
         self.start.setEnabled(bool(items) and fits)
 
@@ -100,30 +105,30 @@ def remaining(t):
         return "—"
     sec = (t.total - t.done) // t.speed
     if sec < 60:
-        return f"{max(1, sec)} с"
+        return tr("{0} с", max(1, sec))
     if sec < 3600:
-        return f"{sec // 60} мин"
-    return f"{sec // 3600} ч {sec // 60 % 60} мин"
+        return tr("{0} мин", sec // 60)
+    return tr("{0} ч {1} мин", sec // 3600, sec // 60 % 60)
 
 
 class DownloadWindow(QDialog):
     def __init__(self, store):
         super().__init__(store)
         self.store = store
-        self.setWindowTitle("Загрузки · Xbox 360 Monitor")
+        self.setWindowTitle(tr("Загрузки · Xbox 360 Monitor"))
         self.resize(920, 470)
         self.queue = Downloads(store.settings.parent / ("downloads-" + store.ip))
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 18, 18, 18)
         layout.setSpacing(12)
         top = QHBoxLayout()
-        top.addWidget(label("Загрузки на ПК", "heading"))
+        top.addWidget(label(tr("Загрузки на ПК"), "heading"))
         top.addStretch()
-        top.addWidget(button("Magnet-ссылка", self.magnet))
-        top.addWidget(button("Открыть .torrent", self.open_file, True))
+        top.addWidget(button(tr("Magnet-ссылка"), self.magnet))
+        top.addWidget(button(tr("Открыть .torrent"), self.open_file, True))
         layout.addLayout(top)
         dest = QHBoxLayout()
-        dest.addWidget(label("Папка магазина", "muted"))
+        dest.addWidget(label(tr("Папка магазина"), "muted"))
         self.destination = QComboBox()
         self.destination.setMinimumContentsLength(12)
         self.destination.setSizeAdjustPolicy(
@@ -135,7 +140,13 @@ class DownloadWindow(QDialog):
         self.destination.currentTextChanged.connect(self.show_space)
         layout.addLayout(dest)
         self.view = tree(
-            ["Раздача", "Готово", "Скорость", "Осталось", "Состояние"],
+            [
+                tr("Раздача"),
+                tr("Готово"),
+                tr("Скорость"),
+                tr("Осталось"),
+                tr("Состояние"),
+            ],
             [245, 90, 116, 100],
         )
         self.view.header().setStretchLastSection(False)
@@ -144,8 +155,8 @@ class DownloadWindow(QDialog):
         self.view.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.view.empty_state(
             "games",
-            "Очередь пуста",
-            "Открой .torrent или вставь magnet-ссылку на свою копию игры GOD.",
+            tr("Очередь пуста"),
+            tr("Открой .torrent или вставь magnet-ссылку на свою копию игры GOD."),
         )
         self.view.itemSelectionChanged.connect(self.selection)
         layout.addWidget(self.view, 1)
@@ -154,16 +165,18 @@ class DownloadWindow(QDialog):
         self.detail.setWordWrap(True)
         layout.addWidget(self.detail)
         controls = QHBoxLayout()
-        self.open_folder = button("Открыть папку", self.folder)
-        self.remove = button("Убрать из очереди", self.forget)
-        self.toggle = button("Продолжить", self.act, True)
+        self.open_folder = button(tr("Открыть папку"), self.folder)
+        self.remove = button(tr("Убрать из очереди"), self.forget)
+        self.toggle = button(tr("Продолжить"), self.act, True)
         controls.addWidget(self.open_folder)
         controls.addWidget(self.remove)
         controls.addStretch()
         controls.addWidget(self.toggle)
         layout.addLayout(controls)
         note = label(
-            "После проверки игра появится в магазине. Можно закрыть это окно. При выходе из монитора загрузки приостановятся.",
+            tr(
+                "После проверки игра появится в магазине. Можно закрыть это окно. При выходе из монитора загрузки приостановятся."
+            ),
             "small",
         )
         note.setWordWrap(True)
@@ -185,16 +198,16 @@ class DownloadWindow(QDialog):
     def show_space(self):
         try:
             self.space.setText(
-                "Свободно · "
+                tr("Свободно · ")
                 + gib(shutil.disk_usage(self.destination.currentText()).free)
             )
         except OSError:
-            self.space.setText("Папка недоступна")
+            self.space.setText(tr("Папка недоступна"))
 
     def open_file(self):
         path, _ = QFileDialog.getOpenFileName(
             self,
-            "Раздача игры",
+            tr("Раздача игры"),
             self.destination.currentText(),
             "BitTorrent (*.torrent)",
         )
@@ -208,22 +221,24 @@ class DownloadWindow(QDialog):
     def magnet(self):
         link, ok = QInputDialog.getText(
             self,
-            "Magnet-ссылка",
-            "Вставь magnet-ссылку. При запросе списка игр пирам будет виден твой IP.",
+            tr("Magnet-ссылка"),
+            tr(
+                "Вставь magnet-ссылку. При запросе списка игр пирам будет виден твой IP."
+            ),
         )
         if ok and link.strip():
             if not link.strip().startswith("magnet:?"):
-                self.error("Нужна ссылка magnet:?…")
+                self.error(tr("Нужна ссылка magnet:?…"))
                 return
             self.begin(link.strip().encode())
 
     def error(self, exc):
-        QMessageBox.warning(self, "Загрузки", str(exc)[:300])
+        QMessageBox.warning(self, tr("Загрузки"), str(exc)[:300])
 
     def begin(self, raw):
         try:
             if not self.destination.currentText():
-                raise ValueError("Добавь папку в магазине.")
+                raise ValueError(tr("Добавь папку в магазине."))
             t = self.queue.parse(raw, Path(self.destination.currentText()))
             if t.magnet:
                 self.queue.add(t, [])
@@ -260,16 +275,22 @@ class DownloadWindow(QDialog):
             self.detail.setText(self.queue.warning)
             return
         if t.verified:
-            action = "Проверить и докачать"
+            action = tr("Проверить и докачать")
         elif not t.magnet and not t.selected:
-            action = "Выбрать игры"
+            action = tr("Выбрать игры")
         elif t.handle is not None and not t.paused:
-            action = "Пауза"
+            action = tr("Пауза")
         else:
-            action = "Продолжить"
+            action = tr("Продолжить")
         self.toggle.setText(action)
         self.detail.setText(
-            f"{t.name}   •   {gib(t.done)} из {gib(t.total)}   •   {t.state}"
+            tr(
+                "{0}   •   {1} из {2}   •   {3}",
+                t.name,
+                gib(t.done),
+                gib(t.total),
+                t.state,
+            )
         )
 
     def act(self):
@@ -298,8 +319,10 @@ class DownloadWindow(QDialog):
             t
             and QMessageBox.question(
                 self,
-                "Убрать загрузку?",
-                "Загрузка исчезнет из очереди и магазина. Скачанные файлы останутся на ПК. Продолжить?",
+                tr("Убрать загрузку?"),
+                tr(
+                    "Загрузка исчезнет из очереди и магазина. Скачанные файлы останутся на ПК. Продолжить?"
+                ),
             )
             == QMessageBox.StandardButton.Yes
         ):
@@ -326,7 +349,7 @@ class DownloadWindow(QDialog):
             if t.handle is not None and not t.paused:
                 active += 1
             pct = f"{100 * t.done / t.total:.1f} %" if t.total else "—"
-            speed = f"{t.speed / 1048576:.2f} МиБ/с" if t.speed else "—"
+            speed = tr("{0} МиБ/с", f"{t.speed / 1048576:.2f}") if t.speed else "—"
             row = QTreeWidgetItem([t.name, pct, speed, remaining(t), t.state])
             row.setData(0, ROLE, t.key)
             row.setToolTip(0, str(t.folder))
@@ -339,4 +362,6 @@ class DownloadWindow(QDialog):
         self.view.blockSignals(False)
         self.selection()
         self.show_space()
-        self.store.download.setText(f"Загрузки · {active}" if active else "Загрузки")
+        self.store.download.setText(
+            tr("Загрузки · {0}", active) if active else tr("Загрузки")
+        )

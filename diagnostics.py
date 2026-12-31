@@ -2,6 +2,7 @@
 
 from collections import deque
 
+from i18n import tr
 from XboxTemp import SENSORS
 
 GAP = 15
@@ -40,13 +41,15 @@ class Diagnostics:
         if fan_target == 100 or (fan_target is None and fan_key in self.active):
             active.add(fan_key)
             if fan_key not in self.active:
-                events.append("SMC · цель вентилятора 100 %")
+                events.append(tr("SMC · цель вентилятора 100 %"))
         for i, (name, value) in enumerate(zip(SENSORS, values)):
             if value < 5 or value > 110:
                 key = (name, "range")
                 active.add(key)
                 if key not in self.active:
-                    events.append(f"{name} · проверь датчик, {value:.1f} °C")
+                    events.append(
+                        tr("{0} · проверь датчик, {1} °C", name, f"{value:.1f}")
+                    )
             elif value >= self.limit:
                 key = (name, "high")
                 active.add(key)
@@ -58,6 +61,8 @@ class Diagnostics:
                 dt = ts - previous[0]
                 delta = value - previous[1][i]
                 if abs(delta) >= self.jump and dt <= 7.5:
-                    events.append(f"{name} · {delta:+.1f} °C за {dt:.1f} с")
+                    events.append(
+                        tr("{0} · {1} °C за {2} с", name, f"{delta:+.1f}", f"{dt:.1f}")
+                    )
         self.active = active
         return "  /  ".join(events)

@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 
 from chart import stamp
 from diagnostics import GAP
+from i18n import tr
 from review import duration, tree
 from XboxTemp import SENSORS
 
@@ -107,22 +108,22 @@ class Activity(QWidget):
         today = date.today()
         start = today - timedelta(days=364 + today.weekday())
         months = [
-            "янв",
-            "фев",
-            "мар",
-            "апр",
-            "май",
-            "июн",
-            "июл",
-            "авг",
-            "сен",
-            "окт",
-            "ноя",
-            "дек",
+            tr("янв"),
+            tr("фев"),
+            tr("мар"),
+            tr("апр"),
+            tr("май"),
+            tr("июн"),
+            tr("июл"),
+            tr("авг"),
+            tr("сен"),
+            tr("окт"),
+            tr("ноя"),
+            tr("дек"),
         ]
         width = (self.width() - 36) / 53
         p.setPen(QColor("#9dabb9"))
-        for day, label in [(0, "Пн"), (2, "Ср"), (4, "Пт"), (6, "Вс")]:
+        for day, label in [(0, tr("Пн")), (2, tr("Ср")), (4, tr("Пт")), (6, tr("Вс"))]:
             p.drawText(0, 30 + day * 14, label)
         for i in range((today - start).days + 1):
             day = start + timedelta(days=i)
@@ -164,28 +165,30 @@ class Games(QWidget):
         box.setContentsMargins(0, 10, 0, 0)
         bar = QHBoxLayout()
         self.mode = QComboBox()
-        self.mode.addItems(["Рейтинг игр", "Последние запуски", "По дням"])
+        self.mode.addItems([tr("Рейтинг игр"), tr("Последние запуски"), tr("По дням")])
         self.mode.currentIndexChanged.connect(self.render)
         bar.addWidget(self.mode)
         self.total = QLabel()
         bar.addWidget(self.total)
         bar.addStretch()
-        self.online = QCheckBox("Обложки из сети")
+        self.online = QCheckBox(tr("Обложки из сети"))
         self.online.setToolTip(
-            "Загрузка из x360db и XboxUnity по Title ID. Данные FTP и история не передаются."
+            tr(
+                "Загрузка из x360db и XboxUnity по Title ID. Данные FTP и история не передаются."
+            )
         )
         self.online.setChecked(covers.online)
         self.online.toggled.connect(self.toggle)
         bar.addWidget(self.online)
         box.addLayout(bar)
         self.table = tree(
-            ["Игра", "Время", "Сеансов", "CPU", "GPU", "EDRAM", "MOBO"],
+            [tr("Игра"), tr("Время"), tr("Сеансов"), "CPU", "GPU", "EDRAM", "MOBO"],
             [220, 101, 94, 105, 105, 105],
         )
         self.table.empty_state(
             "games",
-            "Нет игровой активности",
-            "Запусти игру на консоли, чтобы начать сбор статистики.",
+            tr("Нет игровой активности"),
+            tr("Запусти игру на консоли, чтобы начать сбор статистики."),
         )
         self.table.itemActivated.connect(self.open_row)
         self.table.setIconSize(QSize(32, 44))
@@ -203,14 +206,19 @@ class Games(QWidget):
         try:
             self.covers.allow_downloads(checked)
         except OSError:
-            self.note.setText("Не удалось сохранить настройку загрузки обложек.")
+            self.note.setText(tr("Не удалось сохранить настройку загрузки обложек."))
         self.update_icons()
 
     def load(self, runs):
         self.runs = runs
         self.groups, self.days = summary(runs)
         self.total.setText(
-            f"Игр  {len(self.groups)}   •   Запусков  {len(runs)}   •   Время  {duration(playtime(runs))}"
+            tr(
+                "Игр  {0}   •   Запусков  {1}   •   Время  {2}",
+                len(self.groups),
+                len(runs),
+                duration(playtime(runs)),
+            )
         )
         self.render()
 
@@ -224,19 +232,26 @@ class Games(QWidget):
         self.activity.update()
         if mode == 2:
             view.setColumnCount(2)
-            view.setHeaderLabels(["Дата", "Время в играх"])
+            view.setHeaderLabels([tr("Дата"), tr("Время в играх")])
             for day, secs in sorted(self.days.items(), reverse=True):
                 item = QTreeWidgetItem([day.strftime("%d.%m.%Y"), duration(secs)])
                 item.setBackground(1, QColor(35, min(130, 56 + int(secs / 120)), 76))
                 view.addTopLevelItem(item)
             self.note.setText(
-                "Игровое время по местным дням. Чем насыщеннее цвет, тем дольше играли."
+                tr(
+                    "Игровое время по местным дням. Чем насыщеннее цвет, тем дольше играли."
+                )
             )
             return
         view.setColumnCount(7)
         view.header().setStretchLastSection(True)
         view.setHeaderLabels(
-            ["Игра", "Время", "Начало" if mode else "Запусков", *SENSORS]
+            [
+                tr("Игра"),
+                tr("Время"),
+                tr("Начало") if mode else tr("Запусков"),
+                *SENSORS,
+            ]
         )
         for i, width in enumerate([177, 90, 130 if mode else 90, 95, 95, 95]):
             view.setColumnWidth(i, width)
@@ -263,9 +278,11 @@ class Games(QWidget):
             )
             view.addTopLevelItem(item)
         self.note.setText(
-            "Датчики — среднее / пик, °C. Двойной щелчок откроет график запуска. Учитывается только время между пакетами одной игры."
+            tr(
+                "Датчики — среднее / пик, °C. Двойной щелчок откроет график запуска. Учитывается только время между пакетами одной игры."
+            )
             if self.runs
-            else "Пока нет измерений во время игры."
+            else tr("Пока нет измерений во время игры.")
         )
         self.update_icons()
         view.verticalScrollBar().setValue(pos)

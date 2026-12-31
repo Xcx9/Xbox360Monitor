@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 from appearance import DataTable, icon
 from chart import stamp
 from diagnostics import DEFAULT_JUMP, DEFAULT_LIMIT
+from i18n import tr
 
 
 def duration(seconds):
@@ -56,8 +57,8 @@ class Review(QWidget):
             self.limit = QSpinBox()
             self.jump = QSpinBox()
             for spin, name, minimum, maximum, default in [
-                (self.limit, "Порог", 30, 110, DEFAULT_LIMIT),
-                (self.jump, "Скачок за ≤ 7,5 с", 2, 60, DEFAULT_JUMP),
+                (self.limit, tr("Порог"), 30, 110, DEFAULT_LIMIT),
+                (self.jump, tr("Скачок за ≤ 7,5 с"), 2, 60, DEFAULT_JUMP),
             ]:
                 spin.setRange(minimum, maximum)
                 spin.setValue(default)
@@ -65,34 +66,48 @@ class Review(QWidget):
                 top.addWidget(QLabel(name))
                 top.addWidget(spin)
                 top.addSpacing(8)
-            self.apply = QPushButton("Применить")
+            self.apply = QPushButton(tr("Применить"))
             self.apply.clicked.connect(
                 lambda: self.changed.emit(self.limit.value(), self.jump.value())
             )
             top.addWidget(self.apply)
-            self.view = tree(["Дата и время", "Тип", "Наблюдение"], [178, 148])
-            note = "Пороги действуют только в приложении. Предупреждение не подтверждает перегрев."
-        else:
-            top.addWidget(QLabel("Пиковые температуры за сеанс, °C"))
             self.view = tree(
-                ["Начало", "Длительность", "CPU", "GPU", "EDRAM", "MOBO", "Приложения"],
+                [tr("Дата и время"), tr("Тип"), tr("Наблюдение")], [178, 148]
+            )
+            note = tr(
+                "Пороги действуют только в приложении. Предупреждение не подтверждает перегрев."
+            )
+        else:
+            top.addWidget(QLabel(tr("Пиковые температуры за сеанс, °C")))
+            self.view = tree(
+                [
+                    tr("Начало"),
+                    tr("Длительность"),
+                    "CPU",
+                    "GPU",
+                    "EDRAM",
+                    "MOBO",
+                    tr("Приложения"),
+                ],
                 [160, 132, 65, 65, 81, 75],
             )
-            note = "Новый сеанс начинается после запуска монитора или паузы дольше 15 с. Двойной щелчок откроет начало сеанса."
+            note = tr(
+                "Новый сеанс начинается после запуска монитора или паузы дольше 15 с. Двойной щелчок откроет начало сеанса."
+            )
         if alerts:
             self.view.empty_state(
                 "diagnostics",
-                "Событий пока нет",
-                "Здесь появятся предупреждения датчиков и отмеченные вручную сбои.",
+                tr("Событий пока нет"),
+                tr("Здесь появятся предупреждения датчиков и отмеченные вручную сбои."),
             )
         else:
             self.view.empty_state(
                 "sessions",
-                "Сеансов пока нет",
-                "Первый сеанс начнётся, когда консоль пришлёт температуру.",
+                tr("Сеансов пока нет"),
+                tr("Первый сеанс начнётся, когда консоль пришлёт температуру."),
             )
         top.addStretch()
-        self.open = QPushButton("На график")
+        self.open = QPushButton(tr("На график"))
         self.open.setIcon(icon("diagnostics"))
         self.open.clicked.connect(self.open_row)
         top.addWidget(self.open)
@@ -122,7 +137,10 @@ class Review(QWidget):
             fields = [stamp(row[0], "%d.%m.%y  %H:%M:%S")]
             if self.alerts:
                 fields.extend(
-                    ["Автоматически" if row[1] else "Вручную", row[1] or "Отмечен сбой"]
+                    [
+                        tr("Автоматически") if row[1] else tr("Вручную"),
+                        row[1] or tr("Отмечен сбой"),
+                    ]
                 )
             else:
                 start, end, _count, *values, titles = row

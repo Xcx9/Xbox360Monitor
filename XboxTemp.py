@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from i18n import tr
+
 PORT = 7030
 SENSORS = ("CPU", "GPU", "EDRAM", "MOBO")
 
@@ -27,7 +29,10 @@ def listen(ip):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.bind(("", PORT))
         sock.settimeout(1)
-        print(f"Жду Xbox {ip} на UDP 7030. Остановка Ctrl+C. Журнал {log}", flush=True)
+        print(
+            tr("Жду Xbox {0} на UDP 7030. Остановка Ctrl+C. Журнал {1}", ip, log),
+            flush=True,
+        )
         with log.open("x", encoding="utf-8", newline="") as f:
             writer = csv.writer(f)
             writer.writerow(
@@ -52,7 +57,9 @@ def listen(ip):
             while True:
                 if time.monotonic() - last > 15:
                     print(
-                        "15 с без данных. Проверь IP в BACK, tempbcast и порт 7030. Ожидание продолжается.",
+                        tr(
+                            "15 с без данных. Проверь IP в BACK, tempbcast и порт 7030. Ожидание продолжается."
+                        ),
                         flush=True,
                     )
                     last = time.monotonic()
@@ -72,19 +79,23 @@ def listen(ip):
                         f"{name} {v:.1f} °C" for name, v in zip(SENSORS, values)
                     )
                     if info.fan_target is not None:
-                        msg += f"  Цель SMC {info.fan_target}%"
+                        msg += tr("  Цель SMC {0}%", info.fan_target)
                     if info.title_id or info.module:
                         msg += f"  {info.title}  Title ID {info.title_id or '—'}"
                     if info.media_id:
                         msg += f"  Media ID {info.media_id}"
                     if info.power_code is not None:
-                        msg += f"  Включение {info.power_label}"
+                        msg += tr("  Включение {0}", info.power_label)
                     if len(data) == 8:
-                        msg += "  [формат 8 байт, сверь с DashLaunch]"
+                        msg += tr("  [формат 8 байт, сверь с DashLaunch]")
                     if any(v < 5 or v > 110 for v in values):
-                        msg += "  [проверь формат и показания]"
+                        msg += tr("  [проверь формат и показания]")
                 else:
-                    msg = f"Неизвестный формат, {len(data)} байт. Начало пакета {raw}"
+                    msg = tr(
+                        "Неизвестный формат, {0} байт. Начало пакета {1}",
+                        len(data),
+                        raw,
+                    )
                 print(now[11:23], f"{addr[0]}:{addr[1]}", msg, flush=True)
                 writer.writerow(
                     [
@@ -122,20 +133,22 @@ TITLES = load_titles()
 
 
 POWER_REASONS = {
-    0x11: "Кнопка питания",
-    0x12: "Кнопка лотка DVD",
-    0x15: "Таймер RTC",
-    0x20: "Питание с ИК-пульта",
-    0x21: "Лоток DVD с ИК-пульта",
-    0x22: "Guide с ИК-пульта",
-    0x24: "Windows с ИК-пульта",
-    0x30: "Аппаратный сброс",
-    0x31: "Программный сброс",
-    0x41: "Внешний сигнал питания",
-    0x55: "Беспроводной геймпад",
-    **{0x55 + i: f"Проводной геймпад {i}" for i in range(1, 6)},
+    0x11: tr("Кнопка питания"),
+    0x12: tr("Кнопка лотка DVD"),
+    0x15: tr("Таймер RTC"),
+    0x20: tr("Питание с ИК-пульта"),
+    0x21: tr("Лоток DVD с ИК-пульта"),
+    0x22: tr("Guide с ИК-пульта"),
+    0x24: tr("Windows с ИК-пульта"),
+    0x30: tr("Аппаратный сброс"),
+    0x31: tr("Программный сброс"),
+    0x41: tr("Внешний сигнал питания"),
+    0x55: tr("Беспроводной геймпад"),
+    **{0x55 + i: tr("Проводной геймпад {0}", i) for i in range(1, 6)},
 }
-FAN_HINT = "Целевая скорость вентилятора по расчёту SMC. Фактические обороты и ручные настройки в пакете отсутствуют."
+FAN_HINT = tr(
+    "Целевая скорость вентилятора по расчёту SMC. Фактические обороты и ручные настройки в пакете отсутствуют."
+)
 
 
 @dataclass(frozen=True)
@@ -155,7 +168,7 @@ class Telemetry:
     def power_label(self):
         if self.power_code is None:
             return "—"
-        return f"0x{self.power_code:02X} · {POWER_REASONS.get(self.power_code, 'Неизвестный код')}"
+        return f"0x{self.power_code:02X} · {POWER_REASONS.get(self.power_code, tr('Неизвестный код'))}"
 
     @property
     def title(self):
@@ -219,9 +232,9 @@ if __name__ == "__main__":
 
         ip = address(sys.argv[1]) if len(sys.argv) > 1 else saved_ip()
         if not ip:
-            sys.exit("Укажи IP Xbox первым аргументом.")
+            sys.exit(tr("Укажи IP Xbox первым аргументом."))
         listen(ip)
     except KeyboardInterrupt:
-        print("Приём остановлен.")
+        print(tr("Приём остановлен."))
     except (OSError, ValueError) as err:
-        sys.exit(f"Ошибка приёма или записи журнала: {err}")
+        sys.exit(tr("Ошибка приёма или записи журнала: {0}", err))

@@ -1,4 +1,4 @@
-"""User-selected GOD sources and a manually started, single-console LAN service."""
+"""Local GOD/XEX catalog and a manually started, single-console GOD service."""
 
 import json
 from dataclasses import replace
@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QHeaderView,
+    QLineEdit,
     QPushButton,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -21,9 +22,10 @@ from PySide6.QtWidgets import (
 
 from appearance import MINT, icon, label
 from download_ui import DownloadWindow
+from i18n import tr
 from local_check import Checks, find_manifest, verify
 from review import tree
-from store import MAX_TITLES, PORT, StoreServer, package, scan
+from store import MAX_TITLES, PORT, StoreServer, XexPackage, package, scan
 from store_queue import ArtQueue
 from usb_ui import UsbWindow
 
@@ -40,7 +42,14 @@ class VerifyGame(QThread):
 
     def report(self, done, total, bad):
         self.progress.emit(
-            f"{self.game.name}   ·   Сверка {done * 100 // total}%   ·   Блоки {done}/{total}   ·   Ошибок {bad}"
+            tr(
+                "{0}   ·   Сверка {1}%   ·   Блоки {2}/{3}   ·   Ошибок {4}",
+                self.game.name,
+                done * 100 // total,
+                done,
+                total,
+                bad,
+            )
         )
 
     def run(self):
@@ -51,7 +60,9 @@ class VerifyGame(QThread):
             )
             if not manifest:
                 self.choose = self.selected is None
-                self.message = "Не найден подходящий .torrent с хешами v1. Выбери исходную раздачу этой игры."
+                self.message = tr(
+                    "Не найден подходящий .torrent с хешами v1. Выбери исходную раздачу этой игры."
+                )
                 return
             bad, total = verify(
                 self.game,
@@ -61,7 +72,9 @@ class VerifyGame(QThread):
                 self.isInterruptionRequested,
             )
             self.success = True
-            self.message = f"{self.game.name} · Проверено блоков {total} · Ошибок {bad}"
+            self.message = tr(
+                "{0} · Проверено блоков {1} · Ошибок {2}", self.game.name, total, bad
+            )
         except (
             ValueError,
             OSError,
@@ -71,7 +84,7 @@ class VerifyGame(QThread):
             OverflowError,
             KeyError,
         ) as exc:
-            self.message = f"Сверка · {exc}"
+            self.message = tr("Сверка · {0}", exc)
 
 
 class Scan(QThread):
@@ -83,7 +96,7 @@ class Scan(QThread):
         self.tasks = [replace(t) for t in tasks if t.verified and t.root in roots]
         self.invalid = []
         self.ready = []
-        self.result = ([], ["Не удалось открыть выбранные папки."])
+        self.result = ([], [tr("Не удалось открыть выбранные папки.")])
 
     def run(self):
         try:
@@ -98,18 +111,21 @@ class Scan(QThread):
             merged = {g.key: g for g in games}
             merged.update(verified)
             if len(merged) > MAX_TITLES:
-                raise ValueError("Слишком много игр в магазине")
+                raise ValueError(tr("Слишком много игр в магазине"))
             games = sorted(merged.values(), key=lambda g: g.name.casefold())
             checks = Checks(self.data) if self.data else None
             for game in games:
                 if game.key in verified:
-                    status = ("Проверено", "Файлы проверены встроенным клиентом.")
+                    status = (
+                        tr("Проверено"),
+                        tr("Файлы проверены встроенным клиентом."),
+                    )
                 else:
                     status = checks.status(game) if checks else None
                 if status is None:
                     status = game.readiness()
                 self.states[game.key] = status
-                if status[0] in ("Готово", "Проверено"):
+                if status[0] in (tr("Готово"), tr("Проверено")):
                     self.ready.append(game)
             self.result = games, warnings
         except (ValueError, OSError, TypeError, KeyError) as exc:
@@ -147,18 +163,22 @@ class Store(QWidget):
         row = QHBoxLayout(panel)
         row.setContentsMargins(15, 10, 15, 10)
         info = QVBoxLayout()
-        self.status = label("Магазин выключен", "heading")
-        self.target = label(f"Доступ только для Xbox {ip}   ·   TCP {PORT}", "muted")
+        self.status = label(tr("Магазин выключен"), "heading")
+        self.target = label(
+            tr("Доступ только для Xbox {0}   ·   TCP {1}", ip, PORT), "muted"
+        )
         info.addWidget(self.status)
         info.addWidget(self.target)
         row.addLayout(info, 1)
-        self.download = QPushButton("Загрузки")
+        self.download = QPushButton(tr("Загрузки"))
+        self.download.setIcon(icon("tray"))
         self.download.clicked.connect(self.open_downloads)
         row.addWidget(self.download)
-        self.to_usb = QPushButton("На USB…")
+        self.to_usb = QPushButton(tr("На USB…"))
+        self.to_usb.setIcon(icon("database"))
         self.to_usb.clicked.connect(self.open_usb)
         row.addWidget(self.to_usb)
-        self.toggle = QPushButton("Запустить магазин")
+        self.toggle = QPushButton(tr("Запустить магазин"))
         self.toggle.setObjectName("primary")
         self.toggle.clicked.connect(self.switch)
         self.toggle.setEnabled(False)
@@ -166,36 +186,53 @@ class Store(QWidget):
         top.addWidget(panel)
         controls = QHBoxLayout()
         self.sources = QComboBox()
-        self.sources.setPlaceholderText("Выбери папку с копиями игр GOD")
+        self.sources.setPlaceholderText(tr("Выбери папку с играми GOD или XEX"))
         self.sources.setMinimumContentsLength(12)
         self.sources.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
         self.sources.currentTextChanged.connect(self.sources.setToolTip)
         controls.addWidget(self.sources, 1)
-        self.add = QPushButton("Добавить папку")
-        self.add.setIcon(icon("files"))
+        self.add = QPushButton(tr("Добавить папку"))
+        self.add.setIcon(icon("add"))
         self.add.clicked.connect(self.select_folder)
-        self.remove = QPushButton("Исключить")
-        self.remove.setToolTip("Убрать папку из магазина, сохранив файлы на ПК")
+        self.remove = QPushButton(tr("Убрать папку"))
+        self.remove.setToolTip(tr("Убрать папку из магазина, сохранив файлы на ПК"))
         self.remove.clicked.connect(self.exclude)
-        self.refresh = QPushButton("Обновить")
+        self.refresh = QPushButton(tr("Обновить"))
         self.refresh.clicked.connect(self.rescan)
-        self.verify = QPushButton("Проверить")
+        self.verify = QPushButton(tr("Проверить"))
         self.verify.setToolTip(
-            "Побайтная сверка по блокам исходного .torrent без подключения к сети"
+            tr("Побайтная сверка по блокам исходного .torrent без подключения к сети")
         )
         self.verify.clicked.connect(self.verify_game)
-        self.ftp = QPushButton("FTP обложек…")
+        self.ftp = QPushButton(tr("FTP обложек…"))
         self.ftp.setToolTip(
-            "Выбрать файл параметров FTP для передачи недостающих обложек"
+            tr("Выбрать файл параметров FTP для передачи недостающих обложек")
         )
         self.ftp.clicked.connect(self.choose_ftp)
-        for button in (self.add, self.remove, self.refresh, self.verify, self.ftp):
+        for button in (self.add, self.remove, self.refresh):
             controls.addWidget(button)
         top.addLayout(controls)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText(tr("Поиск игр на ПК по названию или Title ID"))
+        self.search.addAction(icon("search"), QLineEdit.ActionPosition.LeadingPosition)
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self.filter_games)
+        actions = QHBoxLayout()
+        actions.addWidget(self.search, 1)
+        actions.addWidget(self.verify)
+        actions.addWidget(self.ftp)
+        top.addLayout(actions)
         self.view = tree(
-            ["Игра на ПК", "Title ID", "Размер", "Aurora", "Обложка", "Состояние"],
+            [
+                tr("Игра на ПК"),
+                "Title ID",
+                tr("Размер"),
+                "Aurora",
+                tr("Обложка"),
+                tr("Состояние"),
+            ],
             [252, 98, 102, 110],
         )
         self.view.setIconSize(QSize(46, 63))
@@ -208,8 +245,8 @@ class Store(QWidget):
         self.view.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.view.empty_state(
             "library",
-            "Нет готовых игр",
-            "Добавь папку с каталогами Title ID / 00007000 и файлами Data0000, Data0001…",
+            tr("Нет готовых игр"),
+            tr("Добавь папку с играми GOD (00007000) или XEX (default.xex)."),
         )
         top.addWidget(self.view, 1)
         self.notice = label("", "muted")
@@ -227,7 +264,9 @@ class Store(QWidget):
         self.art_info.setTextFormat(Qt.TextFormat.PlainText)
         top.addWidget(self.art_info)
         self.instructions = label(
-            "Выбери игру и нажми «На USB…» для копирования на подключённый диск. Для установки по сети открой BACK → Scripts → Xbox360Monitor Store в Aurora.",
+            tr(
+                "Установка по сети в Aurora    ·    BACK → Scripts → Xbox360Monitor Store"
+            ),
             "small",
         )
         self.instructions.setWordWrap(True)
@@ -247,6 +286,8 @@ class Store(QWidget):
     def describe_selection(self):
         game = self.current_game()
         text = self.states[game.key][1] if game else ""
+        if isinstance(game, XexPackage):
+            text = tr("XEX · Для установки выбери «На USB…». {0}", text)
         self.detail.setText(text)
         self.detail.setVisible(bool(text))
 
@@ -258,17 +299,17 @@ class Store(QWidget):
             return
         game = game or self.current_game()
         if not game:
-            self.notice.setText("Выбери игру для сверки.")
+            self.notice.setText(tr("Выбери игру для сверки."))
             return
         if any(
             game.parts[-1].path.is_relative_to(t.folder)
             for t in self.downloads.queue.tasks.values()
         ):
             self.notice.setText(
-                "Для встроенной загрузки открой «Загрузки» и запусти проверку там."
+                tr("Для встроенной загрузки открой «Загрузки» и запусти проверку там.")
             )
             return
-        self.notice.setText("Ищу исходный .torrent на ПК…")
+        self.notice.setText(tr("Ищу исходный .torrent на ПК…"))
         self.worker = VerifyGame(game, self.settings.parent, selected)
         self.worker.progress.connect(self.notice.setText)
         self.worker.finished.connect(self.verified)
@@ -287,8 +328,8 @@ class Store(QWidget):
         if job.choose:
             path, _ = QFileDialog.getOpenFileName(
                 self,
-                "Выбери исходный .torrent",
-                str(job.game.parts[-1].path.parents[2]),
+                tr("Выбери исходный .torrent"),
+                str(job.game.parts[-1].path.parent.parent),
                 "BitTorrent (*.torrent)",
             )
             if path:
@@ -300,7 +341,9 @@ class Store(QWidget):
         game = self.current_game()
         if game and game not in self.ready:
             self.notice.setText(
-                "Эта игра пока недоступна для установки. Можно выбрать другую игру или папку."
+                tr(
+                    "Эта игра пока недоступна для установки. Можно выбрать другую игру или папку."
+                )
             )
         if self.usb is None:
             self.usb = UsbWindow(self)
@@ -314,14 +357,14 @@ class Store(QWidget):
 
     def choose_ftp(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, "Файл параметров FTP Aurora", str(Path.home())
+            self, tr("Файл параметров FTP Aurora"), str(Path.home())
         )
         if path:
             try:
                 self.art.configure(path)
                 self.art_changed()
             except (OSError, ValueError) as exc:
-                self.notice.setText("Ошибка файла FTP. " + str(exc))
+                self.notice.setText(tr("Ошибка файла FTP. ") + str(exc))
 
     def art_changed(self):
         for i in range(self.view.topLevelItemCount()):
@@ -330,21 +373,28 @@ class Store(QWidget):
             message = self.art.describe(key)
             row.setText(4, message)
             row.setToolTip(4, message)
-        if self.art.pending:
-            key = next(iter(self.art.pending))
-            text = f"Обложек в очереди · {len(self.art.pending)}   •   {key[:8]}   ·   {self.art.describe(key)}"
+        if self.art.job or self.art.pending:
+            key = self.art.job.key if self.art.job else next(iter(self.art.pending))
+            name = next((g.name for g in self.games if g.title_id == key[:8]), key[:8])
+            text = tr(
+                "Обложки · заданий на Xbox {0}   •   {1}   ·   {2}",
+                len(self.art.pending),
+                name,
+                self.art.describe(key),
+            )
         else:
             linked = (
                 self.art.config.is_file()
                 or self.library.files.configured
                 or self.library.files.settings
             )
-            text = "Проверка папок каждые 15 с   •   " + (
-                "Обложки по FTP · только отсутствующие"
+            text = tr("Проверка папок каждые 15 с   •   ") + (
+                tr("Обложки по FTP · только отсутствующие")
                 if linked
-                else "Для отправки обложек выбери «FTP обложек…»"
+                else tr("Для отправки обложек выбери «FTP обложек…»")
             )
         self.art_info.setText(text)
+        self.art_info.setVisible(bool(self.art.pending or self.art.job or self.roots))
 
     def initialize(self, start=False):
         if self.initialized:
@@ -356,7 +406,7 @@ class Store(QWidget):
         try:
             self.art.restore()
         except (OSError, ValueError):
-            self.notice.setText("Не удалось прочитать очередь обложек.")
+            self.notice.setText(tr("Не удалось прочитать очередь обложек."))
         if self.settings.is_file():
             try:
                 roots = json.loads(self.settings.read_text(encoding="utf-8"))
@@ -366,7 +416,7 @@ class Store(QWidget):
                     raise ValueError()
                 self.roots = [Path(s).resolve() for s in roots]
             except (OSError, ValueError):
-                self.notice.setText("Не удалось прочитать список папок магазина.")
+                self.notice.setText(tr("Не удалось прочитать список папок магазина."))
                 self.auto_start = False
                 return
         self.fill_sources()
@@ -396,7 +446,7 @@ class Store(QWidget):
             ):
                 raise OSError()
         except OSError:
-            self.notice.setText("Не удалось сохранить список папок на ПК.")
+            self.notice.setText(tr("Не удалось сохранить список папок на ПК."))
             return
         self.roots = paths
         self.fill_sources()
@@ -404,7 +454,7 @@ class Store(QWidget):
 
     def select_folder(self):
         folder = QFileDialog.getExistingDirectory(
-            self, "Папка с играми GOD", str(Path.home())
+            self, tr("Папка с играми GOD или XEX"), str(Path.home())
         )
         if folder:
             root = Path(folder)
@@ -421,9 +471,16 @@ class Store(QWidget):
     def controls(self):
         available = not self.worker and not self.server
         checking = isinstance(self.worker, VerifyGame)
-        self.verify.setText("Остановить" if checking else "Проверить")
-        self.verify.setEnabled(checking or (available and bool(self.games)))
+        self.verify.setText(tr("Остановить") if checking else tr("Проверить"))
+        self.verify.setEnabled(
+            checking or (available and self.current_game() is not None)
+        )
         self.to_usb.setEnabled(not checking)
+        self.instructions.setVisible(bool(self.server))
+        self.add.setToolTip(tr("Добавить папку с играми на ПК"))
+        self.search.setVisible(bool(self.games or self.search.text()))
+        self.verify.setVisible(bool(self.games or checking))
+        self.ftp.setVisible(bool(self.roots or self.art.pending))
         self.add.setEnabled(available)
         for widget in (self.remove, self.sources):
             widget.setEnabled(available and bool(self.roots))
@@ -446,7 +503,9 @@ class Store(QWidget):
             self.auto_start = False
             self.view.clear()
             self.notice.setText(
-                "Укажи папку с играми в формате Games on Demand. ISO, DLC и обновления не публикуются."
+                tr(
+                    "GOD можно устанавливать по сети или на USB. Для XEX доступна установка на USB."
+                )
             )
             self.controls()
             return
@@ -456,7 +515,7 @@ class Store(QWidget):
         self.worker.background = background
         self.controls()
         if not background:
-            self.notice.setText("Проверка заголовков и состава пакетов…")
+            self.notice.setText(tr("Проверка заголовков и состава пакетов…"))
         self.worker.finished.connect(self.scanned)
         self.worker.start()
 
@@ -472,7 +531,7 @@ class Store(QWidget):
         tasks = self.downloads.queue.tasks
         for key in job.invalid:
             if key in tasks:
-                tasks[key].state = "Файлы изменились · проверь загрузку"
+                tasks[key].state = tr("Файлы изменились · проверь загрузку")
         ready = job.ready
         changed = (self.games, self.ready, self.states) != (games, ready, job.states)
         self.states = job.states
@@ -491,19 +550,33 @@ class Store(QWidget):
             return
         self.render()
         if warnings:
-            self.notice.setText("Пропущено " + str(len(warnings)) + " · " + warnings[0])
+            self.notice.setText(
+                tr("Пропущено ") + str(len(warnings)) + " · " + warnings[0]
+            )
         elif len(self.ready) < len(self.games):
             self.notice.setText(
-                f"Готово · {len(self.ready)} из {len(self.games)}. Выбери игру, чтобы увидеть причину. Кнопка «Проверить» сверит файлы с .torrent."
+                tr(
+                    "Готово · {0} из {1}. Выбери игру, чтобы увидеть причину. Кнопка «Проверить» сверит файлы с .torrent.",
+                    len(self.ready),
+                    len(self.games),
+                )
             )
         elif not self.games:
             self.notice.setText(
-                "Нет комплектов GOD. Нужен контейнер и одноимённая папка .data внутри 00007000."
+                tr("Не найдены игры GOD (00007000) или XEX (default.xex).")
             )
+        elif not any(g.network_compatible for g in self.games):
+            self.notice.setText(tr("Эти игры доступны только через «На USB…»."))
         else:
-            biggest = max(p.size for g in self.games for p in g.parts)
+            biggest = max(
+                p.size for g in self.games if g.network_compatible for p in g.parts
+            )
             self.notice.setText(
-                f"Готово пакетов  {len(self.games)}    •    Временно на диске Aurora до {(biggest + 1048575) // 1048576} МиБ    •    Проверь свободное место перед установкой."
+                tr(
+                    "Готово пакетов  {0}    •    Временно на диске Aurora до {1} МиБ    •    Проверь свободное место перед установкой.",
+                    len(self.games),
+                    (biggest + 1048575) // 1048576,
+                )
             )
         self.notice.setToolTip("\n".join(warnings[:10]))
         self.controls()
@@ -517,24 +590,30 @@ class Store(QWidget):
         self.view.clear()
         for g in self.games:
             game = self.library.entries.get(g.title_id)
-            title = (game.name if game else g.name) + (
-                "" if g.network_compatible else " · Только USB"
-            )
+            title = game.name if game else g.name
+            if isinstance(g, XexPackage):
+                title += tr(" · XEX · Только USB")
+            elif not g.network_compatible:
+                title += tr(" · Только USB")
             row = QTreeWidgetItem(
                 [
                     title,
                     g.title_id,
-                    f"{g.size / 1073741824:.2f} ГиБ",
-                    "Есть" if game else "Нет в базе",
+                    tr("{0} ГиБ", f"{g.size / 1073741824:.2f}"),
+                    tr("Есть") if game else tr("Нет в базе"),
                     self.art.describe(g.key),
                     self.states[g.key][0],
                 ]
             )
             row.setData(0, Qt.ItemDataRole.UserRole, g.key)
-            row.setToolTip(0, f"{title}\n{g.parts[-1].path}\nФайлов · {len(g.parts)}")
+            row.setToolTip(
+                0, tr("{0}\n{1}\nФайлов · {2}", title, g.parts[-1].path, len(g.parts))
+            )
             row.setToolTip(
                 3,
-                "По последнему чтению библиотеки. Наличие файлов проверит скрипт на Xbox.",
+                tr(
+                    "По последнему чтению библиотеки. Наличие файлов проверит скрипт на Xbox."
+                ),
             )
             row.setToolTip(5, self.states[g.key][1])
             row.setForeground(5, QColor(MINT if g in self.ready else "#ffc480"))
@@ -542,8 +621,33 @@ class Store(QWidget):
             if selected == g.key:
                 self.view.setCurrentItem(row)
             self.set_art(row)
-        if not self.view.currentItem() and self.games:
-            self.view.setCurrentItem(self.view.topLevelItem(0))
+        self.filter_games()
+
+    def filter_games(self):
+        query = self.search.text().strip().casefold()
+        first = None
+        for i in range(self.view.topLevelItemCount()):
+            row = self.view.topLevelItem(i)
+            hit = query in (row.text(0) + " " + row.text(1)).casefold()
+            row.setHidden(not hit)
+            if hit and first is None:
+                first = row
+        selected = self.view.currentItem()
+        if not selected or selected.isHidden():
+            self.view.setCurrentItem(first)
+        self.view.filtered_empty = first is None
+        if self.games and first is None:
+            self.view.empty_state(
+                "search", tr("Игр не найдено"), tr("Измени название или Title ID.")
+            )
+        elif not self.games:
+            self.view.empty_state(
+                "library",
+                tr("Добавь игры с компьютера"),
+                tr("Выбери папку с играми GOD или XEX."),
+            )
+        self.view.viewport().update()
+        self.controls()
 
     def set_art(self, row):
         pix = self.library.covers.get(row.text(1), fetch=False)
@@ -571,14 +675,14 @@ class Store(QWidget):
             self.server.start()
         except (ValueError, OSError) as exc:
             self.server = None
-            self.notice.setText("Не удалось запустить магазин. " + str(exc))
+            self.notice.setText(tr("Не удалось запустить магазин. ") + str(exc))
             return
         host, port = self.server.server_address
-        self.status.setText(f"●  Магазин работает    {host}:{port}")
+        self.status.setText(tr("●  Магазин работает    {0}:{1}", host, port))
         self.status.setStyleSheet(f"color:{MINT}")
-        self.toggle.setText("Остановить")
+        self.toggle.setText(tr("Остановить"))
         self.notice.setText(
-            "Ожидание Xbox. Оставь монитор открытым до завершения загрузки."
+            tr("Ожидание Xbox. Оставь монитор открытым до завершения загрузки.")
         )
         self.controls()
 
@@ -586,8 +690,8 @@ class Store(QWidget):
         if self.server:
             self.server.stop()
             self.server = None
-            self.status.setText("Магазин выключен")
+            self.status.setText(tr("Магазин выключен"))
             self.status.setStyleSheet("")
-            self.toggle.setText("Запустить магазин")
-            self.notice.setText("Сервер остановлен. Файлы больше не раздаются.")
+            self.toggle.setText(tr("Запустить магазин"))
+            self.notice.setText(tr("Сервер остановлен. Файлы больше не раздаются."))
             self.controls()

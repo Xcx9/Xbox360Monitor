@@ -7,6 +7,7 @@ import os
 import re
 import socket
 import stat
+import struct
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -15,6 +16,7 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from i18n import tr
 from XboxTemp import TITLES
 
 PORT = 8765
@@ -34,14 +36,14 @@ class Part:
     def from_path(cls, path, limit=MAX_DATA):
         st = path.lstat()
         if not stat.S_ISREG(st.st_mode) or not 0 < st.st_size <= limit:
-            raise ValueError(f"Недопустимый файл {path.name}")
+            raise ValueError(tr("Недопустимый файл {0}", path.name))
         return cls(path, st.st_size, (st.st_dev, st.st_ino, st.st_mtime_ns))
 
     @contextmanager
     def open(self):
         if os.name == "nt":
             if self.path.resolve() != self.path or self.path.is_symlink():
-                raise ValueError("Ссылки на файлы запрещены")
+                raise ValueError(tr("Ссылки на файлы запрещены"))
             fd = os.open(self.path, os.O_RDONLY | os.O_BINARY)
         else:
             fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -52,7 +54,7 @@ class Part:
                 st.st_ino,
                 st.st_mtime_ns,
             ) != self.identity or st.st_size != self.size:
-                raise ValueError("Файл изменился. Обнови каталог.")
+                raise ValueError(tr("Файл изменился. Обнови каталог."))
             yield stream
 
     def settled(self, cutoff=None):
@@ -108,33 +110,122 @@ class Package:
         for part in self.parts:
             if part.identity[2] > cutoff:
                 return (
-                    "Ожидание",
-                    f"{part.path.name} недавно изменён. Повторная проверка через 45 секунд без изменений.",
+                    tr("Ожидание"),
+                    tr(
+                        "{0} недавно изменён. Повторная проверка через 45 секунд без изменений.",
+                        part.path.name,
+                    ),
                 )
             if not part.settled(cutoff):
                 return (
-                    "Нужна сверка",
-                    f"{part.path.name}: файл недоступен или есть незаписанные участки. Нажми «Проверить», чтобы сверить с .torrent.",
+                    tr("Нужна сверка"),
+                    tr(
+                        "{0}: файл недоступен или есть незаписанные участки. Нажми «Проверить», чтобы сверить с .torrent.",
+                        part.path.name,
+                    ),
                 )
         return (
-            "Готово",
-            "Размеры и состав в порядке. Для сверки по .torrent нажми «Проверить».",
+            tr("Готово"),
+            tr("Размеры и состав в порядке. Для сверки по .torrent нажми «Проверить»."),
         )
 
     def ready_to_serve(self):
-        return self.readiness()[0] == "Готово"
+        return self.readiness()[0] == tr("Готово")
+
+
+@dataclass(frozen=True)
+class XexPackage(Package):
+    media: str
+
+    @property
+    def network_compatible(self):
+        return False
+
+    def readiness(self, cutoff=None):
+        return (
+            tr("Нужна сверка"),
+            tr(
+                "Распакованная игра XEX. Нажми «Проверить», чтобы сверить состав папки с .torrent перед переносом на USB."
+            ),
+        )
+
+
+def xex_ids(stream, size):
+    """Read the Title ID and Media ID from XEX2 execution metadata."""
+    data = stream.read(24)
+    limit = int.from_bytes(data[8:12], "big")
+    count = int.from_bytes(data[20:24], "big")
+    end = 24 + 8 * count
+    if data[:4] != b"XEX2" or not 1 <= count <= 1024 or not end <= limit <= size:
+        raise ValueError(tr("Некорректный заголовок XEX2"))
+    table = stream.read(8 * count)
+    if len(table) != 8 * count:
+        raise ValueError(tr("Неполная таблица XEX2"))
+    offsets = [pos for tag, pos in struct.iter_unpack(">II", table) if tag == 0x40006]
+    if len(offsets) != 1 or not end <= offsets[0] <= limit - 24:
+        raise ValueError(tr("Нет сведений об игре в XEX2"))
+    stream.seek(offsets[0])
+    info = stream.read(24)
+    title = info[12:16].hex().upper()
+    media = info[:4].hex().upper()
+    if len(info) != 24 or title in ("00000000", "FFFFFFFF") or title.startswith("FFFE"):
+        raise ValueError(tr("Системный или неизвестный Title ID в XEX2"))
+    return title, media
+
+
+def xex_package(header):
+    """Read XEX2 execution metadata without loading or running the executable."""
+    root = header.parent
+    if header.name.casefold() != "default.xex" or header.resolve() != header:
+        raise ValueError(tr("Ожидается default.xex в папке игры"))
+    launch = Part.from_path(header, 2**32 - 1)
+    with launch.open() as stream:
+        title, media = xex_ids(stream, launch.size)
+
+    def fail(exc):
+        raise exc
+
+    parts = []
+    seen = set()
+    for folder, dirs, files in os.walk(root, onerror=fail):
+        path = Path(folder)
+        for name in dirs + files:
+            item = path / name
+            relative = str(item.relative_to(root)).casefold()
+            if (
+                relative in seen
+                or item.is_symlink()
+                or (os.name == "nt" and item.is_junction())
+            ):
+                raise ValueError(tr("Ссылка или повтор имени в XEX · {0}", name))
+            seen.add(relative)
+            if len(seen) > 50000:
+                raise ValueError(tr("Слишком много файлов XEX"))
+        for name in files:
+            item = path / name
+            if item == header or name.lower().endswith(".torrent"):
+                continue
+            if name.lower() == "default.xex":
+                raise ValueError(tr("Вложенная игра XEX. Выбери отдельную папку."))
+            parts.append(Part.from_path(item, 2**32 - 1))
+    parts.sort(key=lambda part: part.path)
+    return XexPackage(
+        title, "XEX" + media, TITLES.get(title, root.name), (*parts, launch), media
+    )
 
 
 def package(header):
+    if header.name.casefold() == "default.xex":
+        return xex_package(header)
     title = header.parent.parent.name.upper()
     if not re.fullmatch("[0-9A-F]{8}", title) or title in (
         "00000000",
         "FFFFFFFF",
         "FFFE07D1",
     ):
-        raise ValueError("Неизвестный Title ID")
+        raise ValueError(tr("Неизвестный Title ID"))
     if not CONTAINER.fullmatch(header.name) or header.parent.name != "00007000":
-        raise ValueError("Ожидается контейнер GOD")
+        raise ValueError(tr("Ожидается контейнер GOD"))
     first = Part.from_path(header)
     with first.open() as f:
         data = f.read(0x410)
@@ -144,10 +235,10 @@ def package(header):
         or data[0x344:0x348] != b"\0\0\x70\0"
         or data[0x360:0x364].hex().upper() != title
     ):
-        raise ValueError(f"{title} · неверный заголовок GOD")
+        raise ValueError(tr("{0} · неверный заголовок GOD", title))
     count = int.from_bytes(data[0x39D:0x3A1], "big")
     if not 1 <= count <= 9999:
-        raise ValueError(f"{title} · неверное число частей")
+        raise ValueError(tr("{0} · неверное число частей", title))
     dirs = [
         p
         for p in header.parent.iterdir()
@@ -156,7 +247,7 @@ def package(header):
         and p.is_dir()
     ]
     if len(dirs) != 1:
-        raise ValueError(f"{title} · нет папки данных")
+        raise ValueError(tr("{0} · нет папки данных", title))
     files = sorted(
         (
             p
@@ -168,12 +259,12 @@ def package(header):
     if len(files) != count or any(
         p.name.lower() != f"data{i:04d}" for i, p in enumerate(files)
     ):
-        raise ValueError(f"{title} · неполный набор файлов Data")
+        raise ValueError(tr("{0} · неполный набор файлов Data", title))
     # Transfer the small launch container last, after all game data.
     parts = tuple(Part.from_path(p) for p in files) + (first,)
     expected = int.from_bytes(data[0x3A1:0x3A9], "big")
     if expected and sum(p.size for p in parts[:-1]) != expected:
-        raise ValueError(f"{title} · загрузка ещё не завершена")
+        raise ValueError(tr("{0} · загрузка ещё не завершена", title))
     return Package(title, header.name.upper(), TITLES.get(title, title), parts)
 
 
@@ -186,14 +277,14 @@ def scan(roots):
             re.fullmatch(r"\.xm-(?:[0-9a-f]{40}|[0-9a-f]{64})", part)
             for part in root.parts
         ):
-            warnings.append("Используй родительскую папку загрузок монитора")
+            warnings.append(tr("Используй родительскую папку загрузок монитора"))
             continue
         if not root.is_dir():
-            warnings.append(f"Папка недоступна · {root.name}")
+            warnings.append(tr("Папка недоступна · {0}", root.name))
             continue
 
         def error(exc):
-            warnings.append(f"Нет доступа · {Path(exc.filename).name}")
+            warnings.append(tr("Нет доступа · {0}", Path(exc.filename).name))
 
         for folder, dirs, files in os.walk(root, onerror=error):
             path = Path(folder)
@@ -206,6 +297,19 @@ def scan(roots):
             ]
             if len(path.relative_to(root).parts) >= 6:
                 dirs.clear()
+            launch = next(
+                (name for name in files if name.casefold() == "default.xex"), None
+            )
+            if launch:
+                try:
+                    game = xex_package(path / launch)
+                    items.setdefault(game.key, game)
+                    dirs.clear()
+                except (ValueError, OSError) as exc:
+                    warnings.append(f"{path.name} · {exc}")
+                if len(items) > MAX_TITLES:
+                    raise ValueError(tr("Более 500 пакетов. Выбери папку поменьше."))
+                continue
             if path.name != "00007000":
                 continue
             dirs.clear()
@@ -218,7 +322,7 @@ def scan(roots):
                 except (ValueError, OSError) as exc:
                     warnings.append(str(exc))
                 if len(items) > MAX_TITLES:
-                    raise ValueError("Более 500 пакетов. Выбери папку поменьше.")
+                    raise ValueError(tr("Более 500 пакетов. Выбери папку поменьше."))
     return sorted(items.values(), key=lambda g: g.name.casefold()), warnings
 
 
@@ -228,7 +332,7 @@ def route_ip(xbox):
         addr in ipaddress.ip_network(n)
         for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8")
     ):
-        raise ValueError("Для магазина нужен локальный IPv4.")
+        raise ValueError(tr("Для магазина нужен локальный IPv4."))
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.connect((str(addr), PORT))
         return sock.getsockname()[0]
@@ -261,7 +365,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/games.txt":
             self.send_info(len(blob))
             self.wfile.write(blob)
-            server.notify("Xbox запросила каталог")
+            server.notify(tr("Xbox запросила каталог"))
             return
         if self.path not in routes:
             self.send_error(404)
@@ -281,7 +385,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 started = True
                 self.send_info(part.size)
-                tag = f"{game.name} · файл {index + 1}/{len(game.parts)}"
+                tag = tr("{0} · файл {1}/{2}", game.name, index + 1, len(game.parts))
                 server.notify(tag)
                 header = hashlib.sha256() if index == len(game.parts) - 1 else None
                 sent = 0
@@ -289,7 +393,7 @@ class Handler(BaseHTTPRequestHandler):
                 while sent < part.size and not server.stopping.is_set():
                     data = f.read(min(BLOCK, part.size - sent))
                     if not data:
-                        raise OSError("Короткое чтение")
+                        raise OSError(tr("Короткое чтение"))
                     self.wfile.write(data)
                     if header:
                         header.update(data)
@@ -298,7 +402,7 @@ class Handler(BaseHTTPRequestHandler):
                     if now - last_update >= 1 or sent == part.size:
                         last_update = now
                         speed = (
-                            f" · {sent / (now - since) / 1_000_000:.2f} МБ/с"
+                            tr(" · {0} МБ/с", f"{sent / (now - since) / 1000000:.2f}")
                             if now - since >= 0.5
                             else ""
                         )
@@ -308,7 +412,7 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, ValueError):
             if not started:
                 self.send_error(409)
-            server.notify("Передача прервана. Проверь подключение и файлы игры.")
+            server.notify(tr("Передача прервана. Проверь подключение и файлы игры."))
 
 
 class StoreServer(ThreadingHTTPServer):
@@ -317,7 +421,7 @@ class StoreServer(ThreadingHTTPServer):
 
     def __init__(self, xbox, games, notify=lambda message: None, port=PORT):
         if not games:
-            raise ValueError("Нет готовых пакетов GOD.")
+            raise ValueError(tr("Нет готовых пакетов GOD."))
         self.xbox = xbox
         self.stopping = threading.Event()
         self.notify = notify
@@ -361,7 +465,7 @@ class StoreServer(ThreadingHTTPServer):
             changed = os.fstat(stream.fileno()).st_ctime_ns
             digest = hashlib.file_digest(stream, "sha1").hexdigest()
         if os.fstat(stream.fileno()).st_ctime_ns != changed:
-            raise ValueError("Файл изменился. Обнови каталог.")
+            raise ValueError(tr("Файл изменился. Обнови каталог."))
         if index + 1 < len(game.parts):
             following = game.parts[index + 1]
             with self.hash_lock:

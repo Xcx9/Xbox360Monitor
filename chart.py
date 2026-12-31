@@ -9,6 +9,7 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
 from diagnostics import GAP
+from i18n import tr
 from XboxTemp import SENSORS
 
 COLORS = ("#70edb0", "#69c6ff", "#b69aff", "#ffb673")
@@ -113,21 +114,23 @@ class Chart(QWidget):
             p.drawLine(
                 QPointF(r.left(), y(self.limit)), QPointF(r.right(), y(self.limit))
             )
-            p.drawText(QPointF(r.left() + 6, y(self.limit) - 4), f"Порог {self.limit}°")
+            p.drawText(
+                QPointF(r.left() + 6, y(self.limit) - 4), tr("Порог {0}°", self.limit)
+            )
         last_label = -100
         for t in self.marks:
             p.setPen(QPen(QColor("#ff8585"), 1.5, Qt.PenStyle.DashLine))
             p.drawLine(QPointF(x(t), r.top()), QPointF(x(t), r.bottom()))
             pos = min(x(t) + 5, r.right() - 65)
             if pos - last_label > 70:
-                p.drawText(QPointF(pos, r.top() + 14), "Событие")
+                p.drawText(QPointF(pos, r.top() + 14), tr("Событие"))
                 last_label = pos
 
         if not self.rows or (
             self.fan_mode and all(row[5] is None for row in self.rows)
         ):
             p.setPen(QColor("#a1afbc"))
-            p.drawText(r, CENTER, "Нет измерений за этот период")
+            p.drawText(r, CENTER, tr("Нет измерений за этот период"))
             return
 
         for idx in indices:
@@ -180,4 +183,4 @@ class Chart(QWidget):
             p.drawText(QPointF(left + 84, rect.top() + 47 + 22 * j), f"{value:.2f} °C")
         p.setPen(QColor("#ffffff"))
         target = f"{row[5]} %" if len(row) > 5 and row[5] is not None else "—"
-        p.drawText(QPointF(left + 14, rect.top() + 135), f"Цель SMC   {target}")
+        p.drawText(QPointF(left + 14, rect.top() + 135), tr("Цель SMC   {0}", target))
