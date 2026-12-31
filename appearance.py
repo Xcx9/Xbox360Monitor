@@ -237,6 +237,11 @@ class Sidebar(QFrame):
 
 
 class Banner(QFrame):
+    def resizeEvent(self, event):
+        # Keep the whole title column usable on small displays.
+        self.layout().setContentsMargins(18, 12, 208 if self.width() >= 860 else 18, 12)
+        super().resizeEvent(event)
+
     def __init__(self):
         super().__init__()
         self.pad = QSvgRenderer(str(ASSETS / "pad.svg"))
@@ -266,12 +271,13 @@ class Banner(QFrame):
             )
             p.setPen(QPen(QColor(102, 238, 172, 26), 0.8))
             p.drawPath(line)
-        p.save()
-        p.translate(w - 126, r.center().y() + 7)
-        p.rotate(-12)
-        p.setOpacity(0.84)
-        self.pad.render(p, QRectF(-104, -56, 208, 112))
-        p.restore()
+        if self.width() >= 860:
+            p.save()
+            p.translate(w - 126, r.center().y() + 7)
+            p.rotate(-12)
+            p.setOpacity(0.84)
+            self.pad.render(p, QRectF(-104, -56, 208, 112))
+            p.restore()
         p.setPen(QPen(QColor("#2b5045"), 1))
         p.drawPath(path)
         p.end()

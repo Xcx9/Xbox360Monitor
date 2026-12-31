@@ -213,7 +213,7 @@ class Integration(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
+        self.root = Path(directory.name).resolve()
         self.path = self.root / "test.sqlite3"
         self.w = Window(self.path, ip=LOCAL, port=0)
         self.addCleanup(self.w.close)
@@ -697,6 +697,14 @@ class Integration(unittest.TestCase):
         with patch("monitor.time.time", return_value=base + 141):
             w.tick()
         self.assertFalse(w.trends[0].points)
+
+    def test_compact_playing_card(self):
+        w = self.w
+        w.resize(900, 690)
+        self.app.processEvents()
+        w.accept_packet(LOCAL, game_frame())
+        self.assertEqual(w.game.text(), "FIFA 16")
+        self.assertLess(w.playing.layout().contentsMargins().right(), 100)
 
     def test_playing_card(self):
         w = self.w

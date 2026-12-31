@@ -458,7 +458,7 @@ class Window(QWidget):
         self.content.setContentsMargins(
             18 if short else 22, 12 if short else 18, 18 if short else 22, 10
         )
-        self.fit_title()
+        QTimer.singleShot(0, self.fit_title)
 
     def fit_header(self):
         self.cover_button.setVisible(
