@@ -61,6 +61,8 @@ class LocalChecks(unittest.TestCase):
         with self.part.open("r+b") as f:
             f.seek(42000)
             f.write(b"wrong")
+        # Explicit timestamps keep rapid same-size writes distinct on Windows.
+        os.utime(self.part, (104, 104))
         game = scan([self.root])[0][0]
         self.assertEqual(self.check(game)[0], 1)
         with self.assertRaisesRegex(ValueError, "Data0000"):
@@ -69,6 +71,7 @@ class LocalChecks(unittest.TestCase):
         with self.part.open("r+b") as f:
             f.seek(42000)
             f.write(bytes(5))
+        os.utime(self.part, (108, 108))
         game = scan([self.root])[0][0]
         self.assertEqual(Checks(self.data).status(game)[0], "Повторить")
         self.assertEqual(self.check(game)[0], 0)
