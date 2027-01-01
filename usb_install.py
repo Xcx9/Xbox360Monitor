@@ -9,7 +9,7 @@ import shutil
 import stat
 import subprocess
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from uuid import uuid4
 
@@ -32,6 +32,8 @@ class Volume:
     device: int
     uuid: str
     model: str
+    # Creating Content during the first install must not change drive identity.
+    prepared: bool = field(default=True, compare=False)
 
     def check(self):
         if (
@@ -53,11 +55,16 @@ def volumes():
     if os.name == "nt":
         from win_usb import disks
 
-        return [
-            Volume(root, device, uuid, model)
-            for root, device, uuid, model in disks()
-            if any((root / p).is_dir() for p in (GAMES, CONTENT))
-        ]
+        # disks() already filters for writable USB FAT32. Existing Xbox
+        # folders only determine whether the UI may preselect a sole target.
+        found = []
+        for root, device, uuid, model in disks():
+            try:
+                prepared = any((root / p).is_dir() for p in (GAMES, CONTENT))
+            except OSError:
+                continue
+            found.append(Volume(root, device, uuid, model, prepared))
+        return found
 
     data = json.loads(
         subprocess.check_output(

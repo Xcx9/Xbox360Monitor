@@ -28,12 +28,16 @@ from Xbox360 import FTP_ERRORS, load_settings
 class CoverCheck(QThread):
     checked = Signal(str, str)
 
-    def __init__(self, root, settings, titles):
+    def __init__(self, root, settings, titles, repair=False, online=False):
         super().__init__()
         self.root, self.settings, self.titles = root, settings, titles
         self.message = ""
         self.xex = {}
         self.complete = False
+        self.repair, self.online = repair, online
+        self.names = {}
+        self.scanned = set()
+        self.sent = 0
 
     def run(self):
         try:
@@ -43,12 +47,23 @@ class CoverCheck(QThread):
                 self.titles,
                 self.isInterruptionRequested,
                 self.xex,
+                repair=self.repair,
+                online=self.online,
+                names=self.names,
             ):
+                self.scanned.add(title)
+                self.sent += state == tr("Передана на Xbox")
                 self.checked.emit(title, state)
             self.complete = not self.isInterruptionRequested()
             self.message = (
                 tr("Проверка остановлена")
                 if self.isInterruptionRequested()
+                else tr(
+                    "Проверено игр · {0}   Загружено на Xbox · {1}",
+                    len(self.scanned),
+                    self.sent,
+                )
+                if self.repair
                 else tr("Сверка завершена")
             )
         except ftplib.error_perm:
@@ -145,6 +160,8 @@ class ArtQueue(QObject):
         self.config = self.root / f"cover-ftp-{ip}.path"
         self.snapshot = self.root / f"cover-status-{ip}.json"
         self.results = {}
+        self.console_titles = None
+        self.console_names = {}
         self.xex = {}
         self.check = None
         self.check_message = self.warning = ""
@@ -198,7 +215,7 @@ class ArtQueue(QObject):
         except OSError:
             self.warning = tr("Результаты сверки сохранены только в памяти.")
 
-    def verify(self, titles):
+    def verify(self, titles=None, *, repair=False):
         if self.check:
             self.check.requestInterruption()
             return
@@ -216,7 +233,9 @@ class ArtQueue(QObject):
             )
         else:
             self.check_message = tr("Сверяю файлы по FTP…")
-            self.check = CoverCheck(self.root, settings, titles)
+            self.check = CoverCheck(
+                self.root, settings, titles, repair, self.covers.online
+            )
             self.files.worker = self.check
             self.files.controls()
             self.checked_count = 0
@@ -228,17 +247,23 @@ class ArtQueue(QObject):
     def checked_one(self, title, state):
         self.checked_count += 1
         self.check_message = tr("Сверяю с Xbox · проверено {0}", self.checked_count)
+        if state == tr("Передана на Xbox"):
+            self.prepared[title] = tr("Готова")
         self.record(title, state)
 
     def checked(self):
         if self.check.complete:
             self.xex = self.check.xex
+            if self.check.titles is None:
+                self.console_titles = self.check.scanned
+                self.console_names = self.check.names
         self.check_message = self.check.message
         self.check.deleteLater()
         self.check = self.files.worker = None
         self.files.controls()
         self.save_results()
         self.changed.emit()
+        self.pump()
 
     def request_xex(self, key, part=None):
         if (
@@ -362,7 +387,7 @@ class ArtQueue(QObject):
         return max(0, math.ceil(self.retry.get(key, 0) - time.monotonic()))
 
     def pump(self):
-        if self.job or self.closing:
+        if self.job or self.check or self.closing:
             return
         self.wakeup.stop()
         now = time.monotonic()

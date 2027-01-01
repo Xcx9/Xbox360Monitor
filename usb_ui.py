@@ -292,7 +292,7 @@ class UsbWindow(QDialog):
             volumes.index(previous)
             if previous in volumes
             else 0
-            if len(volumes) == 1
+            if len(volumes) == 1 and volumes[0].prepared
             else -1
         )
         self.drive.blockSignals(False)

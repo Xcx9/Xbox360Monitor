@@ -1,4 +1,4 @@
-"""XboxUnity box art, Aurora RXEA encoding and delivery to a verified USB install."""
+"""XboxUnity art, Aurora RXEA encoding, console inventory and USB delivery."""
 
 import ftplib
 import hashlib
@@ -11,6 +11,7 @@ from io import BytesIO
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+from uuid import uuid4
 
 from PIL import Image
 
@@ -129,16 +130,157 @@ def encode(image):
     return HEADER + payload
 
 
+def valid_asset(data):
+    # Exclude row padding and the ten unused GPU rows.
+    return (
+        len(data) == 657408
+        and data.startswith(HEADER)
+        and any(
+            any(data[2048 + row * 4096 : 2048 + row * 4096 + 3600])
+            for row in range(150)
+        )
+    )
+
+
 def read_asset(path):
     with path.open("rb") as stream:
         data = stream.read(657409)
-    if len(data) != 657408 or not data.startswith(HEADER) or not any(data[2048:]):
+    if not valid_asset(data):
         raise ValueError(tr("Ошибка формата обложки Aurora"))
     return data
 
 
-def check_covers(root, settings, titles, cancelled, xex=None):
-    """Compare local art to Aurora by title, independently of the USB outbox."""
+def cover_state(data):
+    """Only recognize damaged layouts whose expected size is known."""
+    if data is None or data == EMPTY:
+        return tr("Пустая обложка")
+    if data == b"" or (
+        len(data) >= 12 and len(data) < 2048 and HEADER.startswith(data)
+    ):
+        return tr("Неполная обложка")
+    if valid_asset(data):
+        return tr("Уже есть на Xbox")
+    if len(data) <= 657408 and data.startswith(HEADER):
+        return tr("Неполная обложка")
+    return tr("Другой формат · пропущено")
+
+
+def inspect_cover(ftp, name):
+    """A failed or short read is not evidence that the file itself is truncated."""
+    lines = []
+    ftp.retrlines("LIST", lines.append)
+    if not lines or any(
+        not line.startswith(("-", "d"))
+        or len(line.split(None, 8)) != 9
+        or not line.split(None, 8)[4].isdecimal()
+        for line in lines
+    ):
+        raise ValueError(tr("Не удалось проверить папку обложки"))
+    entries = [
+        (line.split(None, 8)[8], line[0], int(line.split(None, 8)[4])) for line in lines
+    ]
+    matches = [row for row in entries if row[0].casefold() == name.casefold()]
+    if not matches:
+        if not any(
+            k == "-" and n.upper().endswith(name[2:].upper()) for n, k, _ in entries
+        ):
+            raise ValueError(tr("Нет файлов игры в GameData"))
+        return None
+    if len(matches) != 1 or matches[0][:2] != (name, "-"):
+        raise ValueError(tr("Не удалось проверить папку обложки"))
+    size = matches[0][2]
+    if size > 4 * 1024**2:
+        raise ValueError(tr("Не удалось проверить папку обложки"))
+    data = bytearray()
+
+    def append(block):
+        if len(data) + len(block) > size:
+            raise ValueError(tr("Размер обложки изменился"))
+        data.extend(block)
+
+    ftp.retrbinary("RETR " + name, append)
+    if len(data) != size:
+        raise ValueError(tr("Размер обложки изменился"))
+    return bytes(data)
+
+
+def sync_cover(ftp, root, ip, title, idx, repair, online, cancelled):
+    folder = f"{title}_{idx:08X}"
+    path = "/Game/Data/GameData/" + folder
+    name = f"GC{title}.asset"
+    ftp.cwd(path)
+    old = inspect_cover(ftp, name)
+    state = cover_state(old)
+    if not repair or state not in (tr("Пустая обложка"), tr("Неполная обложка")):
+        return state
+    if cancelled():
+        return state
+    try:
+        result = prepare(root / "covers", title, online)
+        if result != tr("Готова"):
+            return result
+        payload = read_asset(root / "covers" / "aurora" / (title + ".asset"))
+    except (OSError, ValueError, HTTPException, Image.DecompressionBombError):
+        return tr("Ошибка обложки")
+    if cancelled():
+        return state
+    if old is not None:
+        key = hashlib.sha256(old).hexdigest()
+        backup = root / "cover-backups" / ip / f"{folder}-{key}.asset"
+        if not backup.exists():
+            save(backup, old)
+        if backup.read_bytes() != old:
+            raise ValueError(tr("Проверь резервную копию"))
+
+    # Verify a temporary upload first. Do not truncate the active file on STOR.
+    token = uuid4().hex[:16]
+    temp, previous = f"xm-{token}.tmp", f"xm-{token}.bak"
+    ftp.cwd(path)
+    try:
+        ftp.storbinary("STOR " + temp, BytesIO(payload), blocksize=32768)
+        if read_limited(ftp, path, temp, len(payload)) != payload:
+            raise ValueError(tr("Не удалось подтвердить запись обложки"))
+        if cancelled():
+            return state
+        if inspect_cover(ftp, name) != old:
+            return tr("Обложка изменилась")
+        if old is not None:
+            ftp.rename(name, previous)
+        try:
+            ftp.rename(temp, name)
+            temp = None
+        except ftplib.all_errors:
+            if old is not None:
+                ftp.rename(previous, name)
+            raise
+        if read_limited(ftp, path, name, len(payload)) != payload:
+            # Keep the new and previous copies until their state can be
+            # confirmed. Never remove an unrecognized file on a failed read.
+            raise ValueError(tr("Не удалось подтвердить запись обложки"))
+        if old is not None:
+            ftp.delete(previous)
+        return tr("Передана на Xbox")
+    finally:
+        if temp:
+            try:
+                ftp.delete(temp)
+            except ftplib.error_perm:
+                pass
+
+
+def check_covers(
+    root,
+    settings,
+    titles,
+    cancelled,
+    xex=None,
+    *,
+    repair=False,
+    online=False,
+    names=None,
+):
+    """None selects Aurora inventory. Explicit title lists retain legacy read-only checks."""
+    console = titles is None
     entries = {}
     with connection(settings) as ftp:
         data = read_limited(ftp, "/Game/Data/Databases", "content.db", MAX_DB)
@@ -152,6 +294,7 @@ def check_covers(root, settings, titles, cancelled, xex=None):
                     raise ValueError(tr("Слишком много записей в каталоге Aurora."))
                 if (
                     isinstance(value, int)
+                    and -2147483648 <= value <= 0xFFFFFFFF
                     and isinstance(idx, int)
                     and 0 < idx <= 0xFFFFFFFF
                 ):
@@ -172,7 +315,28 @@ def check_covers(root, settings, titles, cancelled, xex=None):
                             path, title
                         ):
                             xex[title] = f"{title}_XEX{media & 0xFFFFFFFF:08X}"
-                titles = list(dict.fromkeys([*titles, *xex]))
+                if not console:
+                    titles = list(dict.fromkeys([*titles, *xex]))
+            if console:
+                titles = [
+                    t
+                    for t in entries
+                    if t not in ("00000000", "FFFFFFFF") and not t.startswith("FFFE")
+                ]
+                if names is not None and any(
+                    row[1].lower() == "titlename"
+                    for row in db.execute("PRAGMA table_info(ContentItems)")
+                ):
+                    for tid, label in db.execute(
+                        "SELECT TitleId,TitleName FROM ContentItems LIMIT ?",
+                        (MAX_ROWS,),
+                    ):
+                        if (
+                            isinstance(tid, int)
+                            and isinstance(label, str)
+                            and label.strip()
+                        ):
+                            names[f"{tid & 0xFFFFFFFF:08X}"] = label.strip()[:180]
         for title in titles:
             if cancelled():
                 return
@@ -183,6 +347,17 @@ def check_covers(root, settings, titles, cancelled, xex=None):
                 yield title, tr("Несколько записей")
                 continue
             idx = entries[title][0]
+            if console:
+                try:
+                    state = sync_cover(
+                        ftp, root, settings[0], title, idx, repair, online, cancelled
+                    )
+                except (ValueError, ftplib.error_perm):
+                    state = tr("Файл не прочитан")
+                if cancelled():
+                    return
+                yield title, state
+                continue
             folder = f"/Game/Data/GameData/{title}_{idx:08X}"
             data = read_limited(ftp, folder, f"GC{title}.asset", 4 * 1024 * 1024)
             if data == EMPTY:

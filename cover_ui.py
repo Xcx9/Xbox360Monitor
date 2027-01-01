@@ -66,6 +66,12 @@ HELP = {
     tr("Нет обложки"): tr(
         "В XboxUnity не нашлось разворота для этой игры. Можно добавить свой файл на ПК."
     ),
+    tr("Неполная обложка"): tr(
+        "Файл оборван или не содержит изображения. Нажми «Загрузить и восстановить»."
+    ),
+    tr("Другой формат · пропущено"): tr(
+        "Не удалось подтвердить формат. Исходная обложка сохранена."
+    ),
     tr("Пустая обложка"): tr(
         "При последней сверке на Xbox была стандартная пустая картинка."
     ),
@@ -172,7 +178,7 @@ def describe_cover(art, title, keys, last):
             tr("Нет отправки"),
             MUTED,
             tr(
-                "Задание появится после установки игры через магазин или на USB. Если XEX уже на Xbox, нажми «Сверить с Xbox»."
+                "Для поиска недостающих обложек в Aurora нажми «Загрузить и восстановить»."
             ),
             False,
         )
@@ -243,9 +249,9 @@ class CoverWindow(QDialog):
         self.verify = QPushButton(tr("Сверить с Xbox"))
         self.verify.setIcon(icon("console", MINT))
         self.verify.setToolTip(
-            tr("Найти XEX на USB и сравнить обложки с копиями на ПК. Только чтение.")
+            tr("Проверить обложки всех игр из каталога Aurora без записи на Xbox.")
         )
-        self.verify.clicked.connect(lambda: self.art.verify(list(self.rows)))
+        self.verify.clicked.connect(lambda: self.art.verify())
         top.addWidget(self.verify)
         layout.addLayout(top)
         self.view = tree(
@@ -267,7 +273,9 @@ class CoverWindow(QDialog):
         self.view.empty_state(
             "library",
             tr("Пока нет обложек"),
-            tr("Нажми «Сверить с Xbox» для поиска XEX или добавь игры в магазине."),
+            tr(
+                "Нажми «Сверить с Xbox» или «Загрузить и восстановить», чтобы прочитать каталог Aurora."
+            ),
         )
         layout.addWidget(self.view, 1)
         self.view.currentItemChanged.connect(self.details)
@@ -276,6 +284,15 @@ class CoverWindow(QDialog):
         self.headline.setTextFormat(Qt.TextFormat.PlainText)
         self.headline.setWordWrap(True)
         line.addWidget(self.headline, 1)
+        self.repair = QPushButton(tr("Загрузить и восстановить"))
+        self.repair.setObjectName("primary")
+        self.repair.setToolTip(
+            tr(
+                "Загрузить отсутствующие обложки на Xbox и заменить повреждённые после резервного копирования."
+            )
+        )
+        self.repair.clicked.connect(lambda: self.art.verify(repair=True))
+        line.addWidget(self.repair)
         self.send_xex = QPushButton(tr("Отправить обложку XEX"))
         self.send_xex.setObjectName("primary")
         self.send_xex.setToolTip(
@@ -397,8 +414,12 @@ class CoverWindow(QDialog):
         for key in art.pending:
             pending.setdefault(key[:8], []).append(key)
         titles = self.cached.union(art.titles, pending, art.results, self.previous)
+        if art.console_titles is not None:
+            titles = art.console_titles.union(pending)
         names = {
-            t: self.store.library.entries[t].name
+            t: art.console_names[t]
+            if t in art.console_names
+            else self.store.library.entries[t].name
             if t in self.store.library.entries
             else TITLES.get(t, t)
             for t in titles
@@ -438,6 +459,8 @@ class CoverWindow(QDialog):
                 ),
             )
             info = describe_cover(art, title, keys, last)
+            if art.console_titles is not None and not keys and last in HELP:
+                info = (last, MINT if last in COMPLETE else AMBER, HELP[last], False)
             if info[0] == tr("Нет отправки") and self.xex_source(title):
                 info = (
                     tr("Нет отправки"),
@@ -504,6 +527,7 @@ class CoverWindow(QDialog):
             tr("Остановить сверку") if art.check else tr("Сверить с Xbox")
         )
         self.verify.setEnabled(bool(art.check or not art.job))
+        self.repair.setEnabled(not art.check and not art.job)
         self.message.setText("  ".join(filter(None, [art.check_message, art.warning])))
         self.message.setVisible(bool(self.message.text()))
         self.details()
