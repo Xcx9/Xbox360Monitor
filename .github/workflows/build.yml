@@ -2,6 +2,7 @@ name: Linux and Windows
 on:
   push:
     branches: [main]
+    tags: ["v*.*.*"]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -50,3 +51,80 @@ jobs:
           name: Xbox360Monitor-Windows-x64
           path: dist/Xbox360Monitor-Windows-x64.zip
           if-no-files-found: error
+
+  publish:
+    needs: test
+    if: >-
+      github.repository == 'Xcx9/Xbox360Monitor' &&
+      github.event_name == 'push' && !github.event.deleted &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    concurrency:
+      group: xbox360-stable-release
+      cancel-in-progress: false
+    env:
+      GH_REPO: ${{ github.repository }}
+      ASSET: Xbox360Monitor-Windows-x64.zip
+    steps:
+      - name: Check version, tag and current release
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          api="repos/$GH_REPO"
+          gh api "$api/contents/monitor_updates.py?ref=$GITHUB_SHA" --jq .content | base64 -d > version.txt
+          version=$(sed -nE 's/^VERSION = "([0-9.]+)"$/\1/p' version.txt)
+          [[ "$version" =~ ^(0|[1-9][0-9]{0,7})([.](0|[1-9][0-9]{0,7})){2}$ ]] || exit 1
+          tag="v$version"
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            # Bootstrap the already merged 0.2.2 once. Future versions require tags.
+            [[ "$tag" == v0.2.2 ]] || exit 0
+            [[ "$(gh api "$api/commits/main" --jq .sha)" == "$GITHUB_SHA" ]] || exit 0
+          else
+            [[ "$GITHUB_REF" == "refs/tags/$tag" ]] || { echo "::error::Tag and VERSION do not match"; exit 1; }
+          fi
+          latest=$(gh api "$api/releases/latest" --jq .tag_name)
+          [[ "$latest" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]] || exit 1
+          [[ "$latest" != "$tag" ]] || exit 0
+          [[ "$(printf '%s\n' "$latest" "$tag" | sort -V | tail -1)" == "$tag" ]] || exit 0
+          tags=$(gh api "$api/git/matching-refs/tags/$tag" --jq '.[].ref')
+          if grep -Fxq "refs/tags/$tag" <<<"$tags"; then
+            [[ "$(gh api "$api/commits/refs/tags/$tag" --jq .sha)" == "$GITHUB_SHA" ]] || exit 1
+          else
+            [[ "$GITHUB_REF" == refs/heads/main ]] || exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Retrieve the Windows ZIP from the tested build
+        if: steps.plan.outputs.tag != ''
+        uses: actions/download-artifact@v6
+        with:
+          name: Xbox360Monitor-Windows-x64
+          path: release
+      - name: Verify the uploaded ZIP before publishing Latest
+        if: steps.plan.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.plan.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          file="release/$ASSET"
+          unzip -tq "$file"
+          unzip -Z1 "$file" > files.txt
+          grep -Fxq 'Xbox360Monitor/Xbox360Monitor.exe' files.txt
+          grep -Fxq 'Xbox360Monitor/XMStore/Main.lua' files.txt
+          digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+          gh release create "$TAG" "$file" --draft --target "$GITHUB_SHA" \
+            --title "Xbox 360 Monitor $TAG" --generate-notes
+          uploaded=$(gh api "repos/$GH_REPO/releases" --paginate | jq -r --arg tag "$TAG" --arg file "$ASSET" \
+            '.[] | select(.draft and .tag_name == $tag) | .assets[] | select(.name == $file and .state == "uploaded") | .digest')
+          [[ "$uploaded" == "$digest" ]] || { echo "::error::Digest mismatch. Release left in draft."; exit 1; }
+          gh release edit "$TAG" --draft=false --latest --target "$GITHUB_SHA"
+          gh api "repos/$GH_REPO/releases/latest" | jq -e --arg tag "$TAG" --arg digest "$digest" --arg file "$ASSET" \
+            '.tag_name == $tag and any(.assets[]; .name == $file and .digest == $digest and .state == "uploaded")'
