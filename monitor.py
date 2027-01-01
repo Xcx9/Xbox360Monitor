@@ -392,6 +392,7 @@ class Window(QWidget):
             self.store.settings.exists()
             or self.store.art.outbox.exists()
             or self.store.art.snapshot.exists()
+            or self.store.art.auto_enabled
         ):
             self.store.initialize()
 

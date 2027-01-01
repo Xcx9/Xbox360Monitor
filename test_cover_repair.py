@@ -1,8 +1,9 @@
 """Loopback FTP regression tests for Aurora cover repair."""
 
-import logging
 import ftplib
+import logging
 import sqlite3
+import struct
 import tempfile
 import threading
 import unittest
@@ -69,7 +70,7 @@ class CoverRepairTests(unittest.TestCase):
             path.write_bytes(old)
         return path
 
-    def sync(self, repair=True, online=True):
+    def sync(self, repair=True, online=True, damaged_only=False):
         return dict(
             art.check_covers(
                 self.local,
@@ -80,7 +81,68 @@ class CoverRepairTests(unittest.TestCase):
                 repair=repair,
                 online=online,
                 names=self.names,
+                damaged_only=damaged_only,
             )
+        )
+
+    @staticmethod
+    def native(grey_rows):
+        h = bytearray(art.HEADER)
+        for i in range(25):
+            struct.pack_into(">I", h, 28 + i * 64, 0x41A91864 + i * 64)
+        grey = bytes.fromhex("ffff00000000000084107befbaaaaeaa") * 225
+        return (
+            bytes(h)
+            + b"x" * 4096 * (150 - grey_rows)
+            + (grey + b"p" * 496) * grey_rows
+            + bytes(10 * 4096)
+        )
+
+    def test_native_full_size_damage(self):
+        old = self.native(141)
+        self.assertEqual(art.cover_state(old), "Неполная обложка")
+        self.assertEqual(art.cover_state(self.native(74)), "Уже есть на Xbox")
+        self.assertEqual(art.cover_state(self.native(0)), "Уже есть на Xbox")
+        unknown = bytearray(old)
+        for pos in (92, 182, 1800):
+            unknown[pos] ^= 1
+            self.assertEqual(art.cover_state(unknown), "Другой формат · пропущено")
+            unknown[pos] ^= 1
+        self.assertFalse(art.valid_asset(art.HEADER + old[2048:]))
+        self.assertFalse(art.valid_asset(art.HEADER + b"x" * 4096 + bytes(159 * 4096)))
+
+    def test_auto_only_repairs_damage_and_preserves_a_backup(self):
+        old = self.native(141)
+        path = self.add(1, old)
+        keep = [
+            self.add(2, art.EMPTY, "415608CC"),
+            self.add(3, None, "415608CD"),
+            self.add(4, self.native(0), "415608CE"),
+            self.add(5, b"custom", "415608CF"),
+            self.add(6, old, "415608D0"),
+            self.add(7, old, "415608D0"),
+        ]
+        before = [p.read_bytes() if p.exists() else None for p in keep]
+        self.assertEqual(self.sync(False)[self.title], "Неполная обложка")
+        self.assertEqual(path.read_bytes(), old)
+        cache = self.local / "covers"
+        cache.mkdir(parents=True)
+        Image.new("RGB", (900, 600), "blue").save(cache / (self.title + "-full.png"))
+        with patch("store_art.candidates") as online:
+            self.assertEqual(
+                self.sync(damaged_only=True)[self.title], "Передана на Xbox"
+            )
+            self.assertEqual(
+                self.sync(damaged_only=True)[self.title], "Уже есть на Xbox"
+            )
+            online.assert_not_called()
+        self.assertEqual(
+            art.read_asset(path),
+            (cache / "aurora" / (self.title + ".asset")).read_bytes(),
+        )
+        self.assertEqual(before, [p.read_bytes() if p.exists() else None for p in keep])
+        self.assertEqual(
+            [p.read_bytes() for p in self.local.rglob("cover-backups/*/*.asset")], [old]
         )
 
     def test_from_aurora_without_local_games(self):

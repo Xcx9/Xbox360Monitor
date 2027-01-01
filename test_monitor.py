@@ -1771,6 +1771,36 @@ class Integration(unittest.TestCase):
         db.commit()
         self.assertEqual(send(), ("Передана на Xbox", True))
 
+    def test_auto_repair_is_opt_in_and_waits_for_idle_ftp(self):
+        from store_queue import ArtQueue
+
+        art = self.w.store.art
+        dialog = self.w.cover_window
+        self.assertFalse(art.auto_enabled)
+        dialog.auto.click()
+        self.assertTrue(art.auto_timer.isActive())
+        restored = ArtQueue(self.root, LOCAL, self.w.library)
+        self.assertTrue(restored.auto_enabled)
+        self.assertFalse(ArtQueue(self.root, "127.0.0.2", self.w.library).auto_enabled)
+        art.auto_scan()
+        self.assertIsNone(art.check)
+        self.w.files.settings = (LOCAL, "21", "tester", "dummy")
+        self.w.files.worker = object()
+        art.auto_scan()
+        self.assertIsNone(art.check)
+        self.w.files.worker = None
+        with patch("store_queue.check_covers", return_value=[]) as scan:
+            art.auto_scan()
+            self.wait_for(lambda: not art.check)
+            self.assertTrue(scan.call_args.kwargs["repair"])
+            self.assertTrue(scan.call_args.kwargs["damaged_only"])
+            self.assertEqual(art.auto_timer.interval(), 3600000)
+            dialog.auto.click()
+            self.assertFalse(art.auto_timer.isActive())
+            self.assertFalse(art.auto_path.exists())
+            art.auto_scan()
+            self.assertEqual(scan.call_count, 1)
+
     def test_cover_states_and_retry(self):
         w = self.w
         art = w.store.art

@@ -114,6 +114,41 @@ def header():
 
 HEADER = header()
 
+# A partially downloaded JPEG in Aurora can leave the rest of the DXT5
+# surface filled with this exact 4x4 pattern. Never infer damage from colour
+# alone. Compare only the visible 225 blocks per row, excluding GPU padding.
+GRAY_ROW = bytes.fromhex("ffff00000000000084107befbaaaaeaa") * 225
+
+
+def known_header(data):
+    if data.startswith(HEADER):
+        return True
+    if len(data) < len(HEADER) or not data.startswith(HEADER[:28]):
+        return False
+    # Native Aurora can leave a consecutive table of 25 addresses in
+    # otherwise empty descriptor fields. Require the exact 64-byte stride.
+    h = bytearray(data[:2048])
+    start = struct.unpack_from(">I", h, 28)[0]
+    if not start or start % 4:
+        return False
+    for i in range(25):
+        offset = 28 + i * 64
+        if struct.unpack_from(">I", h, offset)[0] != start + i * 64:
+            return False
+        struct.pack_into(">I", h, offset, 0)
+    return h == HEADER
+
+
+def damaged_surface(data):
+    # Require at least half the image to end in identical filler rows.
+    # A legitimate blank margin, black background or a grey design is not
+    # enough. Zero-filled blocks also occur after an interrupted transfer.
+    last = 2048 + 149 * 4096
+    row = data[last : last + 3600]
+    return row in (GRAY_ROW, bytes(3600)) and all(
+        data[i : i + 3600] == row for i in range(2048 + 75 * 4096, last, 4096)
+    )
+
 
 def encode(image):
     stream = BytesIO()
@@ -135,6 +170,7 @@ def valid_asset(data):
     return (
         len(data) == 657408
         and data.startswith(HEADER)
+        and not damaged_surface(data)
         and any(
             any(data[2048 + row * 4096 : 2048 + row * 4096 + 3600])
             for row in range(150)
@@ -158,9 +194,9 @@ def cover_state(data):
         len(data) >= 12 and len(data) < 2048 and HEADER.startswith(data)
     ):
         return tr("Неполная обложка")
-    if valid_asset(data):
-        return tr("Уже есть на Xbox")
-    if len(data) <= 657408 and data.startswith(HEADER):
+    if len(data) <= 657408 and known_header(data):
+        if len(data) == 657408 and not damaged_surface(data):
+            return tr("Уже есть на Xbox")
         return tr("Неполная обложка")
     return tr("Другой формат · пропущено")
 
@@ -204,13 +240,17 @@ def inspect_cover(ftp, name):
     return bytes(data)
 
 
-def sync_cover(ftp, root, ip, title, idx, repair, online, cancelled):
+def sync_cover(
+    ftp, root, ip, title, idx, repair, online, cancelled, damaged_only=False
+):
     folder = f"{title}_{idx:08X}"
     path = "/Game/Data/GameData/" + folder
     name = f"GC{title}.asset"
     ftp.cwd(path)
     old = inspect_cover(ftp, name)
     state = cover_state(old)
+    if damaged_only and state != tr("Неполная обложка"):
+        return state
     if not repair or state not in (tr("Пустая обложка"), tr("Неполная обложка")):
         return state
     if cancelled():
@@ -220,7 +260,14 @@ def sync_cover(ftp, root, ip, title, idx, repair, online, cancelled):
         if result != tr("Готова"):
             return result
         payload = read_asset(root / "covers" / "aurora" / (title + ".asset"))
-    except (OSError, ValueError, HTTPException, Image.DecompressionBombError):
+    except (
+        OSError,
+        ValueError,
+        HTTPException,
+        Image.DecompressionBombError,
+        TypeError,
+        RecursionError,
+    ):
         return tr("Ошибка обложки")
     if cancelled():
         return state
@@ -244,6 +291,8 @@ def sync_cover(ftp, root, ip, title, idx, repair, online, cancelled):
             return state
         if inspect_cover(ftp, name) != old:
             return tr("Обложка изменилась")
+        if cancelled():
+            return state
         if old is not None:
             ftp.rename(name, previous)
         try:
@@ -278,6 +327,7 @@ def check_covers(
     repair=False,
     online=False,
     names=None,
+    damaged_only=False,
 ):
     """None selects Aurora inventory. Explicit title lists retain legacy read-only checks."""
     console = titles is None
@@ -350,7 +400,15 @@ def check_covers(
             if console:
                 try:
                     state = sync_cover(
-                        ftp, root, settings[0], title, idx, repair, online, cancelled
+                        ftp,
+                        root,
+                        settings[0],
+                        title,
+                        idx,
+                        repair,
+                        online,
+                        cancelled,
+                        damaged_only,
                     )
                 except (ValueError, ftplib.error_perm):
                     state = tr("Файл не прочитан")
@@ -429,7 +487,10 @@ def prepare(root, title, online, progress=None):
         return tr("Нет обложки") if not sources else tr("Ошибка обложки")
     if progress:
         progress(tr("Создаю файл Aurora"))
-    save(asset, encode(image))
+    payload = encode(image)
+    if not valid_asset(payload):
+        return tr("Ошибка обложки")
+    save(asset, payload)
     if not front.exists() and not png.exists():
         stream = BytesIO()
         image.crop((465, 0, 900, 600)).save(stream, format="JPEG", quality=94)

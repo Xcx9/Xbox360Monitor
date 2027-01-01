@@ -1,4 +1,8 @@
 {
+  "Автовосстановление · проверено {0}": "Automatic repair · checked {0}",
+  "Автоматически восстанавливать повреждённые обложки на этой Xbox": "Automatically repair damaged covers on this Xbox",
+  "После подключения FTP и каждый час. Перед заменой сохраняется копия на ПК. Пустые и неизвестные обложки остаются без изменений.": "After FTP connects and every hour. A backup is saved on the PC first. Empty and unrecognized covers are left untouched.",
+  "Не удалось сохранить настройку автовосстановления.": "Could not save the automatic repair setting.",
   "Быстрый переход": "Quick search",
   "Поиск по разделам и действиям  ·  Ctrl+K": "Search pages and actions  ·  Ctrl+K",
   "Температуры, вентилятор и графики": "Temperature and fan charts",

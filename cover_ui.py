@@ -5,6 +5,7 @@ import re
 from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon
 from PySide6.QtWidgets import (
+    QCheckBox,
     QDialog,
     QFileDialog,
     QHBoxLayout,
@@ -254,6 +255,17 @@ class CoverWindow(QDialog):
         self.verify.clicked.connect(lambda: self.art.verify())
         top.addWidget(self.verify)
         layout.addLayout(top)
+        self.auto = QCheckBox(
+            tr("Автоматически восстанавливать повреждённые обложки на этой Xbox")
+        )
+        self.auto.setChecked(self.art.auto_enabled)
+        self.auto.setToolTip(
+            tr(
+                "После подключения FTP и каждый час. Перед заменой сохраняется копия на ПК. Пустые и неизвестные обложки остаются без изменений."
+            )
+        )
+        self.auto.clicked.connect(self.toggle_auto)
+        layout.addWidget(self.auto)
         self.view = tree(
             [
                 tr("Игра"),
@@ -317,6 +329,16 @@ class CoverWindow(QDialog):
         layout.addWidget(self.message)
         self.art.changed.connect(self.render)
         self.art.covers.ready.connect(self.update_icon)
+
+    def toggle_auto(self, enabled):
+        try:
+            self.art.set_auto(enabled)
+        except OSError:
+            self.auto.setChecked(self.art.auto_enabled)
+            self.art.check_message = tr(
+                "Не удалось сохранить настройку автовосстановления."
+            )
+            self.render()
 
     def configure(self):
         path, _ = QFileDialog.getOpenFileName(self, tr("Файл параметров FTP Aurora"))

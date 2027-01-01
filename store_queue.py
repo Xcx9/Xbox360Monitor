@@ -28,13 +28,17 @@ from Xbox360 import FTP_ERRORS, load_settings
 class CoverCheck(QThread):
     checked = Signal(str, str)
 
-    def __init__(self, root, settings, titles, repair=False, online=False):
+    def __init__(
+        self, root, settings, titles, repair=False, online=False, automatic=False
+    ):
         super().__init__()
         self.root, self.settings, self.titles = root, settings, titles
         self.message = ""
         self.xex = {}
         self.complete = False
         self.repair, self.online = repair, online
+        self.automatic = automatic
+        self.auth_failed = False
         self.names = {}
         self.scanned = set()
         self.sent = 0
@@ -50,6 +54,7 @@ class CoverCheck(QThread):
                 repair=self.repair,
                 online=self.online,
                 names=self.names,
+                damaged_only=self.automatic,
             ):
                 self.scanned.add(title)
                 self.sent += state == tr("Передана на Xbox")
@@ -66,7 +71,8 @@ class CoverCheck(QThread):
                 if self.repair
                 else tr("Сверка завершена")
             )
-        except ftplib.error_perm:
+        except ftplib.error_perm as exc:
+            self.auth_failed = str(exc).startswith("530")
             self.message = tr("Проверь доступ к FTP Aurora")
         except FTP_ERRORS + (sqlite3.Error,):
             self.message = tr(
@@ -159,6 +165,12 @@ class ArtQueue(QObject):
         self.outbox = self.root / "cover-queue" / ip
         self.config = self.root / f"cover-ftp-{ip}.path"
         self.snapshot = self.root / f"cover-status-{ip}.json"
+        self.auto_path = self.root / f"cover-repair-{ip}.enabled"
+        self.auto_timer = QTimer(self)
+        self.auto_timer.setSingleShot(True)
+        self.auto_timer.timeout.connect(self.auto_scan)
+        self.auto_enabled = self.auto_path.is_file()
+        self.auto_failed = None
         self.results = {}
         self.console_titles = None
         self.console_names = {}
@@ -179,6 +191,8 @@ class ArtQueue(QObject):
         self.received.connect(self.enqueue)
 
     def restore(self):
+        if self.auto_enabled:
+            self.auto_timer.start(15000)
         if self.snapshot.is_file():
             try:
                 data = json.loads(self.snapshot.read_text("utf-8"))
@@ -215,15 +229,51 @@ class ArtQueue(QObject):
         except OSError:
             self.warning = tr("Результаты сверки сохранены только в памяти.")
 
-    def verify(self, titles=None, *, repair=False):
+    def set_auto(self, enabled):
+        if enabled:
+            save(self.auto_path, b"1")
+        else:
+            self.auto_path.unlink(missing_ok=True)
+        self.auto_enabled = enabled
+        self.auto_failed = None
+        self.auto_timer.stop()
+        if enabled:
+            self.auto_timer.start(1000)
+        elif self.check and self.check.automatic:
+            self.check.requestInterruption()
+        self.changed.emit()
+
+    def auto_scan(self):
+        if not self.auto_enabled or self.closing:
+            return
+        # Wait for a successful FTP connection. Never probe saved credentials
+        # in the background or interrupt a manual operation.
+        if (
+            self.job
+            or self.check
+            or self.files.worker
+            or not self.files.isEnabled()
+            or not self.files.settings
+            or self.files.settings[0] != self.ip
+        ):
+            self.auto_timer.start(30000)
+            return
+        if self.files.settings in (self.failed, self.auto_failed):
+            self.auto_timer.start(30000)
+            return
+        self.verify(repair=True, automatic=True)
+        if not self.check:
+            self.auto_timer.start(30000)
+
+    def verify(self, titles=None, *, repair=False, automatic=False):
         if self.check:
             self.check.requestInterruption()
             return
         try:
-            settings = self.credentials()
+            settings = self.files.settings if automatic else self.credentials()
         except (ValueError, OSError):
             settings = None
-        if not settings or settings == self.failed:
+        if not settings or settings[0] != self.ip or settings == self.failed:
             self.check_message = tr(
                 "Проверь настройки в разделе «Магазин» → «FTP обложек…»."
             )
@@ -234,7 +284,7 @@ class ArtQueue(QObject):
         else:
             self.check_message = tr("Сверяю файлы по FTP…")
             self.check = CoverCheck(
-                self.root, settings, titles, repair, self.covers.online
+                self.root, settings, titles, repair, self.covers.online, automatic
             )
             self.files.worker = self.check
             self.files.controls()
@@ -246,12 +296,25 @@ class ArtQueue(QObject):
 
     def checked_one(self, title, state):
         self.checked_count += 1
-        self.check_message = tr("Сверяю с Xbox · проверено {0}", self.checked_count)
+        self.check_message = (
+            tr("Автовосстановление · проверено {0}", self.checked_count)
+            if self.check and self.check.automatic
+            else tr("Сверяю с Xbox · проверено {0}", self.checked_count)
+        )
         if state == tr("Передана на Xbox"):
             self.prepared[title] = tr("Готова")
         self.record(title, state)
 
     def checked(self):
+        if self.check.automatic and self.auto_enabled and not self.closing:
+            if self.check.auth_failed:
+                self.auto_failed = self.check.settings
+            delay = (
+                3600
+                if self.check.complete or self.check.isInterruptionRequested()
+                else 300
+            )
+            self.auto_timer.start(delay * 1000)
         if self.check.complete:
             self.xex = self.check.xex
             if self.check.titles is None:
