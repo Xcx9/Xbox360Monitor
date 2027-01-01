@@ -241,7 +241,17 @@ def inspect_cover(ftp, name):
 
 
 def sync_cover(
-    ftp, root, ip, title, idx, repair, online, cancelled, damaged_only=False
+    ftp,
+    root,
+    ip,
+    title,
+    idx,
+    repair,
+    online,
+    cancelled,
+    *,
+    damaged_only=False,
+    replace=False,
 ):
     folder = f"{title}_{idx:08X}"
     path = "/Game/Data/GameData/" + folder
@@ -251,7 +261,9 @@ def sync_cover(
     state = cover_state(old)
     if damaged_only and state != tr("Неполная обложка"):
         return state
-    if not repair or state not in (tr("Пустая обложка"), tr("Неполная обложка")):
+    if not repair or (
+        not replace and state not in (tr("Пустая обложка"), tr("Неполная обложка"))
+    ):
         return state
     if cancelled():
         return state
@@ -328,8 +340,18 @@ def check_covers(
     online=False,
     names=None,
     damaged_only=False,
+    replacement=None,
 ):
     """None selects Aurora inventory. Explicit title lists retain legacy read-only checks."""
+    if replacement is not None and (
+        damaged_only
+        or not repair
+        or titles is not None
+        or not re.fullmatch(r"[0-9A-F]{8}", replacement)
+        or replacement in ("00000000", "FFFFFFFF")
+        or replacement.startswith("FFFE")
+    ):
+        raise ValueError(tr("Неверный Title ID"))
     console = titles is None
     entries = {}
     with connection(settings) as ftp:
@@ -387,6 +409,8 @@ def check_covers(
                             and label.strip()
                         ):
                             names[f"{tid & 0xFFFFFFFF:08X}"] = label.strip()[:180]
+        if replacement is not None:
+            titles = [replacement]
         for title in titles:
             if cancelled():
                 return
@@ -408,7 +432,8 @@ def check_covers(
                         repair,
                         online,
                         cancelled,
-                        damaged_only,
+                        damaged_only=damaged_only,
+                        replace=title == replacement,
                     )
                 except (ValueError, ftplib.error_perm):
                     state = tr("Файл не прочитан")

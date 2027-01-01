@@ -111,6 +111,20 @@ class CoverRepairTests(unittest.TestCase):
         self.assertFalse(art.valid_asset(art.HEADER + old[2048:]))
         self.assertFalse(art.valid_asset(art.HEADER + b"x" * 4096 + bytes(159 * 4096)))
 
+    def test_auto_cannot_force_manual_replacement(self):
+        with self.assertRaises(ValueError):
+            list(
+                art.check_covers(
+                    self.local,
+                    self.settings,
+                    None,
+                    lambda: False,
+                    repair=True,
+                    damaged_only=True,
+                    replacement=self.title,
+                )
+            )
+
     def test_auto_only_repairs_damage_and_preserves_a_backup(self):
         old = self.native(141)
         path = self.add(1, old)

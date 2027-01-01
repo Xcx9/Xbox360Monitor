@@ -365,6 +365,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/games.txt":
             self.send_info(len(blob))
             self.wfile.write(blob)
+            server.catalog_request = time.monotonic()
             server.notify(tr("Xbox запросила каталог"))
             return
         if self.path not in routes:
@@ -423,6 +424,7 @@ class StoreServer(ThreadingHTTPServer):
         if not games:
             raise ValueError(tr("Нет готовых пакетов GOD."))
         self.xbox = xbox
+        self.catalog_request = None
         self.stopping = threading.Event()
         self.notify = notify
         self.delivered = lambda key, digest: None

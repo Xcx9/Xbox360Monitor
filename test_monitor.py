@@ -268,6 +268,8 @@ class Integration(unittest.TestCase):
         self.assertFalse(w.tabs.isTabEnabled(w.tabs.indexOf(w.store)))
         self.assertTrue(w.remote_button.isHidden())
         self.assertNotIn("Пульт Xbox", [a[0] for a in w.palette_dialog.actions])
+        self.assertNotIn(w.tabs.indexOf(w.plugins), w.rail.buttons)
+        self.assertFalse(any("GitHub" in a[0] for a in w.palette_dialog.actions))
         self.addCleanup(w.close)
         self.assertFalse(w.covers.online or w.games.online.isEnabled())
         self.assertFalse(hasattr(w.specs, "from_file"))
@@ -627,6 +629,39 @@ class Integration(unittest.TestCase):
                 self.assertTrue(button.isChecked())
             w.tabs.setCurrentIndex(0)
             self.assertTrue(w.rail.buttons[0].isChecked())
+
+    def test_find_plugins_and_latest_release(self):
+        from monitor_updates import VERSION
+
+        w = self.w
+        dialog = w.palette_dialog
+        self.assertIn(VERSION, w.rail.subtitle.text())
+        self.assertIn(w.tabs.indexOf(w.plugins), w.rail.buttons)
+        w.open_palette()
+        for query in ("Плагины", "plugins", "XMStore", "XMBridge"):
+            dialog.search.setText(query)
+            self.assertEqual(dialog.entries.currentItem().text(), "Плагины")
+        dialog.choose()
+        self.assertIs(w.tabs.currentWidget(), w.plugins)
+        self.assertIsNone(w.plugins.worker)
+        with patch("navigation.QDesktopServices.openUrl") as open_url:
+            w.open_palette()
+            for query in (
+                "Xbox360Monitor",
+                "Xbox 360 Monitor",
+                "приложение последней версии",
+                "последняя версия",
+                "latest version",
+            ):
+                dialog.search.setText(query)
+                self.assertIn("GitHub", dialog.entries.currentItem().text())
+            open_url.assert_not_called()
+            dialog.choose()
+            open_url.assert_called_once()
+            self.assertEqual(
+                open_url.call_args.args[0].toString(),
+                "https://github.com/Xcx9/Xbox360Monitor/releases/latest",
+            )
 
     def test_find_actions_and_page_history(self):
         from PySide6.QtCore import Qt
@@ -1656,6 +1691,41 @@ class Integration(unittest.TestCase):
         local.mkdir(exist_ok=True)
         Image.new("RGB", (900, 600), "blue").save(local / "415608CB-full.jpg")
         return game, db, dest, cover, settings
+
+    def test_replace_one_unknown_xex_cover_after_confirmation(self):
+        game, db, _, cover, _ = self.xex_fixture()
+        db.execute("UPDATE ContentItems SET TitleId=0x545407D8 WHERE Id=56")
+        db.commit()
+        old = b"unknown cover bytes"
+        cover.write_bytes(old)
+        other = cover.parent.parent / "545407D8_00000038/GC545407D8.asset"
+        other.parent.mkdir()
+        other.write_bytes(b"untouched")
+        art = self.w.store.art
+        dialog = self.w.cover_window
+        dialog.present()
+        dialog.repair.click()
+        self.wait_for(lambda: not art.check)
+        self.assertEqual(cover.read_bytes(), old)
+        row = dialog.rows[game.title_id]
+        self.assertEqual(row.text(3), "Формат обложки неизвестен")
+        dialog.view.setCurrentItem(row)
+        with patch("cover_ui.confirm", return_value=False):
+            dialog.replace_button.click()
+            self.assertIsNone(art.check)
+        with patch("cover_ui.confirm", return_value=True):
+            dialog.replace_button.click()
+        self.wait_for(lambda: not art.check)
+        self.assertEqual(
+            cover.read_bytes(),
+            (self.root / "covers/aurora/415608CB.asset").read_bytes(),
+        )
+        backups = self.root / "cover-backups" / LOCAL
+        self.assertEqual(
+            next(backups.glob("415608CB_00000039-*.asset")).read_bytes(), old
+        )
+        self.assertEqual(other.read_bytes(), b"untouched")
+        self.assertEqual(art.console_titles, {"415608CB", "545407D8"})
 
     def test_xex_discovery_and_send_without_pc_game(self):
         from store_art import EMPTY

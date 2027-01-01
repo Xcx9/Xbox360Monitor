@@ -50,6 +50,7 @@ from library import Library
 from monitor_updates import VERSION
 from monitor_updates import start as start_updates
 from navigation import Navigator, Segments, shortcut
+from plugin_ui import Plugins
 from review import Review, duration
 from specs import Specifications
 from starts import Starts
@@ -308,6 +309,8 @@ class Window(QWidget):
         tabs.addTab(self.maintenance, tr("Управление играми"))
         self.storage = Storage(self)
         tabs.addTab(self.storage, tr("Накопители"))
+        self.plugins = Plugins(self)
+        tabs.addTab(self.plugins, tr("Плагины"))
         self.remote_button.clicked.connect(self.maintenance.remote.show)
         self.library.configure.connect(lambda: tabs.setCurrentWidget(self.files))
         self.library.manage.connect(self.manage_game)
@@ -321,6 +324,7 @@ class Window(QWidget):
                 self.themes,
                 self.maintenance,
                 self.storage,
+                self.plugins,
             ):
                 tabs.setTabEnabled(tabs.indexOf(page), False)
         self.rail = Sidebar(tabs, self.windowIcon().pixmap(48, 48), ip, port)

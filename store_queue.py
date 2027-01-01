@@ -29,13 +29,22 @@ class CoverCheck(QThread):
     checked = Signal(str, str)
 
     def __init__(
-        self, root, settings, titles, repair=False, online=False, automatic=False
+        self,
+        root,
+        settings,
+        titles,
+        repair=False,
+        online=False,
+        *,
+        automatic=False,
+        replacement=None,
     ):
         super().__init__()
         self.root, self.settings, self.titles = root, settings, titles
         self.message = ""
         self.xex = {}
         self.complete = False
+        self.replacement = replacement
         self.repair, self.online = repair, online
         self.automatic = automatic
         self.auth_failed = False
@@ -55,6 +64,7 @@ class CoverCheck(QThread):
                 online=self.online,
                 names=self.names,
                 damaged_only=self.automatic,
+                replacement=self.replacement,
             ):
                 self.scanned.add(title)
                 self.sent += state == tr("Передана на Xbox")
@@ -265,7 +275,7 @@ class ArtQueue(QObject):
         if not self.check:
             self.auto_timer.start(30000)
 
-    def verify(self, titles=None, *, repair=False, automatic=False):
+    def verify(self, titles=None, *, repair=False, automatic=False, replacement=None):
         if self.check:
             self.check.requestInterruption()
             return
@@ -284,7 +294,13 @@ class ArtQueue(QObject):
         else:
             self.check_message = tr("Сверяю файлы по FTP…")
             self.check = CoverCheck(
-                self.root, settings, titles, repair, self.covers.online, automatic
+                self.root,
+                settings,
+                titles,
+                repair,
+                self.covers.online,
+                automatic=automatic,
+                replacement=replacement,
             )
             self.files.worker = self.check
             self.files.controls()
@@ -317,7 +333,7 @@ class ArtQueue(QObject):
             self.auto_timer.start(delay * 1000)
         if self.check.complete:
             self.xex = self.check.xex
-            if self.check.titles is None:
+            if self.check.titles is None and self.check.replacement is None:
                 self.console_titles = self.check.scanned
                 self.console_names = self.check.names
         self.check_message = self.check.message

@@ -2,8 +2,8 @@
 
 from functools import partial
 
-from PySide6.QtCore import QEvent, Qt
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtCore import QEvent, Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from appearance import MINT, icon, label
 from i18n import tr
+from monitor_updates import REPO, VERSION
 
 
 class Navigator(QDialog):
@@ -51,7 +52,10 @@ class Navigator(QDialog):
         box.addWidget(self.hint)
         self.actions = []
         for b in window.rail.buttons.values():
-            self.add(b.accessibleName(), b.toolTip(), b.icon(), b.click)
+            tags = b.toolTip()
+            if b is window.rail.buttons.get(window.tabs.indexOf(window.plugins)):
+                tags += " plugins плагины dashlaunch aurora"
+            self.add(b.accessibleName(), tags, b.icon(), b.click)
         self.add(
             tr("Настроить UDP"),
             tr("адрес консоли сеть порт"),
@@ -65,6 +69,16 @@ class Navigator(QDialog):
             window.switch_language,
         )
         if not window.udp_only:
+            self.add(
+                tr("Xbox 360 Monitor · Последняя версия на GitHub"),
+                "xbox360monitor xbox360 иксбокс монитор приложение приложения последняя версия последней версии "
+                "скачать обновление обновить релиз latest version download update release "
+                f"v{VERSION}",
+                icon("tray"),
+                lambda: QDesktopServices.openUrl(
+                    QUrl(f"https://github.com/{REPO}/releases/latest")
+                ),
+            )
             self.add(
                 tr("Пульт Xbox"),
                 tr("запуск питание скриншот nova геймпад"),
