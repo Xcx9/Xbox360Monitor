@@ -102,7 +102,8 @@ def unpack(path, dest):
             budget -= entry.file_size
             key = tuple(p.casefold() for p in parts)
             if (
-                parts[0] != APP
+                entry.orig_filename != entry.filename
+                or parts[0] != APP
                 or budget < 0
                 or key in seen
                 or stat.S_ISLNK(entry.external_attr >> 16)

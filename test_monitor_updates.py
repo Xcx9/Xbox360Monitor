@@ -43,6 +43,12 @@ class UpdateTests(unittest.TestCase):
             if extra:
                 archive.writestr(extra, b"bad")
         self.raw = data.getvalue()
+        # On Windows ZipFile.writestr normalizes backslashes. Preserve the
+        # malformed path in both the local header and central directory.
+        if extra and "\\" in extra:
+            self.raw = self.raw.replace(
+                extra.replace("\\", "/").encode(), extra.encode()
+            )
         self.asset.update(
             size=len(self.raw), digest="sha256:" + hashlib.sha256(self.raw).hexdigest()
         )
@@ -121,8 +127,10 @@ class UpdateTests(unittest.TestCase):
             "Xbox360Monitor/a\\b",
         ):
             self.prepare(name)
-            with self.assertRaises(ValueError):
-                updates.stage(self.root, self.opener())
+            with self.subTest(name=name), patch("subprocess.run") as smoke:
+                with self.assertRaises(ValueError):
+                    updates.stage(self.root, self.opener())
+                smoke.assert_not_called()
         self.assertFalse(list(self.root.iterdir()))
 
     def test_bad_redirect(self):
