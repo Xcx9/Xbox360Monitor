@@ -47,6 +47,8 @@ from games import Games
 from history import History, database_path
 from i18n import other_language, save_language, tr
 from library import Library
+from monitor_updates import VERSION
+from monitor_updates import start as start_updates
 from navigation import Navigator, Segments, shortcut
 from review import Review, duration
 from specs import Specifications
@@ -1252,7 +1254,7 @@ def application():
     QApplication.setDesktopFileName(APP_ID)
     app = QApplication(sys.argv)
     app.setApplicationDisplayName("Xbox 360 Monitor")
-    app.setApplicationVersion("0.2.0")
+    app.setApplicationVersion(VERSION)
     app.setStyle("Fusion")
     palette = app.palette()
     for role, color in {
@@ -1385,4 +1387,6 @@ def main(
     if start_themes or start_backgrounds or start_live:
         window.tabs.setCurrentWidget(window.themes)
     window.show()
+    if not udp_only:
+        start_updates()
     return app.exec()
