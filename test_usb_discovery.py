@@ -57,6 +57,42 @@ class WindowsDiscoveryTests(unittest.TestCase):
             usb.install(volume, [])
         self.assertFalse((self.disk / "Content").exists())
 
+    def test_custom_path_and_repeated_install(self):
+        (volume,) = self.discover()
+        header, _ = make_game(self.root / "source")
+        game = usb.game_group(package(header))
+        custom = self.disk / "Games" / "Racing"
+        folder = usb.game_directory(volume, str(custom))
+        self.assertEqual(folder, usb.game_directory(volume, r"Games\Racing"))
+        self.assertIsNone(usb.game_directory(volume, ""))
+        with (
+            patch.object(usb.Volume, "check"),
+            patch("usb_install.volumes", return_value=[volume]),
+        ):
+            self.assertEqual(usb.install(volume, [game], game_root=folder), (2, 0, {}))
+            self.assertEqual(usb.install(volume, [game], game_root=folder), (0, 2, {}))
+            dest = custom / game.title / "00007000" / header.name
+            self.assertEqual(dest.read_bytes(), header.read_bytes())
+            self.assertFalse((self.disk / usb.GAMES).exists())
+            dest.write_bytes(b"other")
+            with self.assertRaises(ValueError):
+                usb.install(volume, [game], game_root=folder)
+            self.assertEqual(dest.read_bytes(), b"other")
+
+    def test_reject_outside_and_reserved_paths(self):
+        (volume,) = self.discover()
+        for folder in (
+            str(self.root / "outside"),
+            "../outside",
+            "Games/../other",
+            "XMTrash",
+            "Content/E000000000000001",
+            "Games/bad*",
+        ):
+            with self.subTest(folder=folder), self.assertRaises(ValueError):
+                usb.game_directory(volume, folder)
+        self.assertEqual(list(self.disk.iterdir()), [])
+
     def test_empty_console_content(self):
         (self.disk / "Content").mkdir()
         (volume,) = self.discover()

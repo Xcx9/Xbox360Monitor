@@ -517,6 +517,16 @@ class Integration(unittest.TestCase):
         page.download.click()
         window = page.downloads
         self.assertTrue(window.isVisible())
+        alternate = self.root / "alternate"
+        alternate.mkdir()
+        with patch(
+            "download_ui.QFileDialog.getExistingDirectory", return_value=str(alternate)
+        ):
+            window.browse.click()
+        self.wait_for(lambda: not page.worker)
+        self.assertEqual(Path(window.destination.currentText()), alternate.resolve())
+        self.assertIn(alternate.resolve(), page.roots)
+        window.destination.setCurrentText(str(dest.resolve()))
         queue = window.queue
         queue.settings.update(ISOLATED)
         source = torrent(self.root)
@@ -571,6 +581,23 @@ class Integration(unittest.TestCase):
             dialog.none.click()
             self.assertFalse(dialog.start.isEnabled())
             dialog.all.click()
+            self.assertTrue(dialog.start.isEnabled())
+            with patch(
+                "usb_ui.QFileDialog.getExistingDirectory",
+                return_value=str(drive.root / "Games"),
+            ):
+                dialog.browse.click()
+            self.assertTrue(dialog.start.isEnabled(), dialog.status.text())
+            paths = [
+                dialog.table.topLevelItem(i).text(2) for i in range(len(dialog.groups))
+            ]
+            self.assertIn(str(Path("Games") / TITLE / "00007000"), paths)
+            self.assertTrue(
+                any("00000002" in path and "Content" in path for path in paths)
+            )
+            dialog.game_path.setText("../outside")
+            self.assertFalse(dialog.start.isEnabled())
+            dialog.game_path.clear()
             self.assertTrue(dialog.start.isEnabled())
             dialog.start.click()
             self.wait_for(lambda: not dialog.worker and not page.art.job)
@@ -902,6 +929,13 @@ class Integration(unittest.TestCase):
         p.search.clear()
         self.app.processEvents()
         QTest.mouseClick(p.map, Qt.MouseButton.LeftButton, pos=p.map.rect().center())
+        p.game_path.setText("../Games")
+        self.assertFalse(p.move.isEnabled())
+        p.game_path.setText("Games/Racing")
+        with patch("storage_ui.confirm", return_value=False) as custom:
+            p.copy.click()
+            self.assertIn("Games/Racing", custom.call_args.args[2])
+        p.game_path.clear()
         self.assertTrue(p.move.isEnabled())
         with patch("storage_ui.confirm", return_value=False) as dialog:
             p.move.click()

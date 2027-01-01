@@ -1299,5 +1299,16 @@
   "Файл оборван или не содержит изображения. Нажми «Загрузить и восстановить».": "The file is truncated or contains no image. Click Download and repair.",
   "Другой формат · пропущено": "Unknown format · skipped",
   "Не удалось подтвердить формат. Исходная обложка сохранена.": "Could not verify the format. The original cover was preserved.",
-  "Проверено игр · {0}   Загружено на Xbox · {1}": "Games checked · {0}   Uploaded to Xbox · {1}"
+  "Проверено игр · {0}   Загружено на Xbox · {1}": "Games checked · {0}   Uploaded to Xbox · {1}",
+  "Папка игр": "Games folder",
+  "По умолчанию · Content/GAMES_FREEBOT": "Default · Content/GAMES_FREEBOT",
+  "Путь на USB для GOD и XEX, например Games/Racing. DLC и обновления останутся в стандартных папках.": "USB folder for GOD and XEX, e.g. Games/Racing. DLC and updates keep their standard folders.",
+  "Выбрать папку…": "Browse…",
+  "Выбери папку на выбранном USB-диске.": "Choose a folder on the selected USB drive.",
+  "Добавь выбранный путь в сканирование Aurora. Для обложек открой «Обложки». ": "Add this folder to Aurora scan paths. Open Covers for artwork. ",
+  "Выбранная папка добавится в магазин. Текущие загрузки останутся на месте.": "Adds this folder to the Store. Existing downloads stay in place.",
+  "Дождись завершения сканирования и останови раздачу перед добавлением папки.": "Wait for scanning to finish and stop sharing before adding a folder.",
+  "Путь должен быть на выбранном диске Xbox.": "Choose a path on the selected Xbox drive.",
+  "Авто или Games/Racing": "Auto or Games/Racing",
+  "Папка GOD и XEX на выбранном диске Xbox. Нестандартные пути могут не отображаться после сканирования.": "GOD and XEX folder on the selected Xbox drive. Nonstandard paths may not appear in scans."
 }

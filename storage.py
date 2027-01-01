@@ -23,9 +23,9 @@ from console_scan import (
     scan,
     snapshot,
 )
-from console_trash import allowed, recheck, stage
+from console_trash import allowed, recheck, stage, verify_contents
 from i18n import tr
-from usb_install import safe_name
+from usb_install import safe_name, validate_game_folder
 from Xbox360 import FTP_ERRORS, connection
 
 GAMES = tr("Игры")
@@ -184,7 +184,24 @@ def inventory(settings, xbdm=False, progress=nothing, check=nothing, *, bridge=F
     return disks, errors
 
 
-def target(item, drive):
+def game_folder(drive, text):
+    path = text.strip().replace(chr(92), "/")
+    if ":" in path:
+        prefix, _, path = path.partition(":")
+        if prefix.casefold() != drive.casefold() or not path.startswith("/"):
+            raise ValueError(tr("Путь должен быть на выбранном диске Xbox."))
+    parts = path.strip("/").split("/") if path.strip("/") else []
+    if (
+        parts
+        and DRIVE.fullmatch(parts[0])
+        and parts.pop(0).casefold() != drive.casefold()
+    ):
+        raise ValueError(tr("Путь должен быть на выбранном диске Xbox."))
+    validate_game_folder(parts)
+    return (drive, *parts)
+
+
+def target(item, drive, game_path=""):
     if (
         not DRIVE.fullmatch(drive)
         or not allowed(item)
@@ -217,6 +234,14 @@ def target(item, drive):
     result = replace(item, folder=folder)
     if not allowed(result):
         raise ValueError(tr("Неподдерживаемая структура на целевом диске."))
+    if game_path.strip() and item.kind in ("XEX", "GOD"):
+        base = game_folder(drive, game_path)
+        if item.kind == "GOD":
+            base += (item.title, "00007000")
+        elif len(item.folder) == 4:
+            base += (item.title,)
+        result = replace(item, folder=base)
+        absolute(result.folder)
     return result
 
 
@@ -304,8 +329,9 @@ def transfer(
     check=nothing,
     *,
     bridge=False,
+    game_path="",
 ):
-    dest = target(item, drive)
+    dest = target(item, drive, game_path)
     check()
     largest = max(s for _, s in item.tree)
     if largest > shutil.disk_usage(tempfile.gettempdir()).free:
@@ -378,7 +404,7 @@ def transfer(
                             published.clear()
                     raise
                 published.append(name)
-            recheck(ftp, settings, dest)
+            verify_contents(ftp, settings, dest)
             ftp.cwd("/")
             ftp.rmd(absolute(temp))
             temp = None
