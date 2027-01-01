@@ -1,7 +1,7 @@
 scriptTitle = "Xbox360Monitor Store"
 scriptAuthor = "Xbox360Monitor"
-scriptVersion = 1
-scriptDescription = "Локальные игры с ПК. Установка только на Usb0 после подтверждения."
+scriptVersion = 2
+scriptDescription = "Локальные игры с ПК. Выбор папки на USB или HDD перед установкой."
 scriptIcon = "icon.png"
 scriptPermissions = { "http", "filesystem" }
 
@@ -88,30 +88,71 @@ local function download(key, dest, size, hash)
     FileSystem.DeleteFile(temp)
     if not copied or Script.IsCanceled() or not matches(stage,size,hash) then
         if FileSystem.FileExists(stage) then FileSystem.DeleteFile(stage) end
-        return false, "Не удалось проверить файл на USB. Проверь свободное место."
+        return false, "Не удалось проверить файл на диске. Проверь свободное место."
     end
     if FileSystem.FileExists(dest) or not FileSystem.MoveFile(stage,dest,false) then
         FileSystem.DeleteFile(stage)
-        return false, "Не удалось сохранить файл на USB."
+        return false, "Не удалось сохранить файл на диске."
     end
     return true
 end
 
+local function destination()
+    local input = Script.ShowKeyboard(scriptTitle, "Папка игр, например Usb0:\\Games или Hdd1:\\Games", usb, 0)
+    if not input or input.Canceled then return nil end
+    local text = (input.Buffer or ""):gsub("/", "\\")
+    if text == "" then text = usb end
+    local disk, rest = text:match("^([%w]+):\\(.*)$")
+    local drives = {usb0="Usb0", usb1="Usb1", usb2="Usb2", hdd1="Hdd1"}
+    local drive = disk and drives[disk:lower()]
+    if not drive then message("Укажи путь на Usb0, Usb1, Usb2 или Hdd1.") return nil end
+    local root = drive .. ":\\"
+    local folders = {}
+    local base = root
+    for part in rest:gmatch("[^\\]+") do
+        if #part > 42 or part:find('[%c:*?"<>|]') or part:find("^[. ]") or part:find("[. ]$") then
+            message("Недопустимое имя папки.") return nil
+        end
+        folders[#folders+1] = part
+        base = base .. part .. "\\"
+    end
+    local first = (folders[1] or ""):lower()
+    local second = (folders[2] or ""):lower()
+    if first=="xmtrash" or first=="xmtransfer" or first=="profiles" or first=="saves"
+        or first=="system volume information" or first=="$recycle.bin"
+        or (first=="content" and second~="games_freebot" and second~="0000000000000000") then
+        message("Выбери папку для игр.") return nil
+    end
+    if not FileSystem.FileExists(base) and not FileSystem.FileExists(root) then
+        message("Диск недоступен: "..drive) return nil
+    end
+    return base, root, folders
+end
+
 local function install(game)
-    if game.usb then message("Эта игра уже на USB. Файлы останутся без изменений.") return end
-    if game.hdd then message("Эта игра уже на HDD. Повторная установка пропущена.") return end
-    if not FileSystem.FileExists(usb) then message("Подключи диск с папкой "..usb) return end
+    local base, root, folders = destination()
+    if not base then return end
+    if FileSystem.FileExists(base .. game.dir .. game.pkg) then
+        message("Игра уже в выбранной папке. Файлы останутся без изменений.") return
+    end
     if not Aurora.Sha1HashFile or not Http.GetEx then
         message("В этой версии Aurora нет нужных функций загрузки или проверки.") return
     end
-    local dir = usb .. game.dir
-    local confirm = Script.ShowMessageBox("Установка на USB",game.name.."\n"..dir..
-        "\nПроверь свободное место. На USB нужно "..game.size..
+    local dir = base .. game.dir
+    local confirm = Script.ShowMessageBox("Установка игры",game.name.."\n"..dir..
+        "\nПроверь свободное место. На выбранном диске нужно "..game.size..
         ", на диске Aurora временно "..game.temp.." МиБ плюс запас.\nПродолжить?", "Отмена","Установить")
     if not confirm or confirm.Canceled or confirm.Button ~= 2 then return end
     local parts = dir .. game.pkg .. ".data\\"
+    local parent = root
+    for _,part in ipairs(folders) do
+        parent = parent .. part .. "\\"
+        if not FileSystem.FileExists(parent) then FileSystem.CreateDirectory(parent) end
+    end
+    FileSystem.CreateDirectory(base .. game.key:sub(1,8) .. "\\")
     FileSystem.CreateDirectory(dir)
     FileSystem.CreateDirectory(parts)
+    if not FileSystem.FileExists(parts) then message("Не удалось создать "..parts) return end
     local remaining = game.bytes
     for n=0,game.count-1 do
         if Script.IsCanceled() then return end

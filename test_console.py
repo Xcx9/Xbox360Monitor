@@ -191,6 +191,41 @@ class ConsoleTests(unittest.TestCase):
         self.assertEqual(self.data.read_bytes(), data)
         self.assertEqual(self.profile.read_bytes(), b"private")
 
+    def test_custom_ftp_destination(self):
+        (self.disk / "Usb0").mkdir()
+        (item,) = self.inventory()
+        for bad in (
+            "../Games",
+            "Usb1:/Games",
+            "XMTrash",
+            "Content/E0000123456789AB",
+            "Games/bad*",
+        ):
+            with self.subTest(path=bad), self.assertRaises(ValueError):
+                storage.target(item, "Usb0", bad)
+        dest = storage.transfer(
+            self.settings, self.receipts, item, "Usb0", game_path=r"Usb0:\Games\Racing"
+        )
+        self.assertEqual(
+            dest.folder, ("Usb0", "Games", "Racing", item.title, "00007000")
+        )
+        self.assertEqual(
+            (self.disk.joinpath(*dest.folder) / dest.launch).read_bytes(),
+            self.header.read_bytes(),
+        )
+        self.assertIn(dest.location, [entry.location for entry in self.inventory()])
+        with self.assertRaises(ValueError):
+            storage.transfer(
+                self.settings,
+                self.receipts,
+                item,
+                "Usb0",
+                move=True,
+                game_path="Games/Racing",
+            )
+        self.assertTrue(self.header.exists())
+        self.assertFalse(receipts(self.receipts))
+
     def test_copy_from_usb_and_prevent_overwrite(self):
         launch, _ = make_xex(self.disk / "Usb1" / "Games")
         item = next(x for x in self.inventory() if x.kind == "XEX")

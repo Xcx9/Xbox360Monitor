@@ -76,6 +76,15 @@ class XexTests(unittest.TestCase):
             covers = {g.key: hashlib.sha256(self.launch.read_bytes()).hexdigest()}
             self.assertEqual(usb.install(disk, groups), (2, 0, covers))
             self.assertEqual(usb.install(disk, groups), (0, 2, covers))
+            custom = Path("Games/Action")
+            self.assertEqual(usb.install(disk, groups, game_root=custom), (2, 0, {}))
+            custom_game = disk.root / custom / groups[0].files[-1].target.parent.name
+            self.assertEqual(
+                (custom_game / "default.xex").read_bytes(), self.launch.read_bytes()
+            )
+            self.assertEqual(
+                (custom_game / "movies/intro.bin").read_bytes(), self.data.read_bytes()
+            )
         target = disk.root / usb.GAMES / "Call of Duty Modern Warfare 3 [415608CB]"
         self.assertEqual(
             (target / "default.xex").read_bytes(), self.launch.read_bytes()

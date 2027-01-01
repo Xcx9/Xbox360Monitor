@@ -9,7 +9,7 @@ import shutil
 import stat
 import subprocess
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from uuid import uuid4
 
@@ -32,6 +32,8 @@ class Volume:
     device: int
     uuid: str
     model: str
+    # Creating Content during the first install must not change drive identity.
+    prepared: bool = field(default=True, compare=False)
 
     def check(self):
         if (
@@ -53,11 +55,16 @@ def volumes():
     if os.name == "nt":
         from win_usb import disks
 
-        return [
-            Volume(root, device, uuid, model)
-            for root, device, uuid, model in disks()
-            if any((root / p).is_dir() for p in (GAMES, CONTENT))
-        ]
+        # disks() already filters for writable USB FAT32. Existing Xbox
+        # folders only determine whether the UI may preselect a sole target.
+        found = []
+        for root, device, uuid, model in disks():
+            try:
+                prepared = any((root / p).is_dir() for p in (GAMES, CONTENT))
+            except OSError:
+                continue
+            found.append(Volume(root, device, uuid, model, prepared))
+        return found
 
     data = json.loads(
         subprocess.check_output(
@@ -376,8 +383,11 @@ def plan(source, extras=None, checks=None):
     ), skipped
 
 
-def check_path(volume, target):
+def check_path(volume, target, *, game_root=None):
     # Paths must be derived exclusively from allowed Xbox content types.
+    actual = target
+    if game_root is not None:
+        target = GAMES / target.relative_to(game_root)
     base, folder, kind, *tail = target.parts[1:]
     named = base == "GAMES_FREEBOT" and re.fullmatch(r".+ \[([0-9A-F]{8})\]", folder)
     title = named[1] if named else folder
@@ -414,7 +424,7 @@ def check_path(volume, target):
         raise ValueError(tr("Недопустимая папка Xbox"))
     safe_name(target.name)
     path = volume.root
-    for component in target.parts:
+    for component in actual.parts:
         path = path / component
         try:
             st = path.lstat()
@@ -461,7 +471,49 @@ def disk_space(root):
     return fs.f_frsize, fs.f_bavail * fs.f_frsize
 
 
-def destination(volume, group):
+def game_directory(volume, text):
+    """Normalize absolute or relative input without ever writing outside this USB."""
+    if not text.strip():
+        return None
+    path = Path(text.replace(chr(92), "/"))
+    if path.is_absolute():
+        try:
+            path = path.relative_to(volume.root)
+        except ValueError as exc:
+            raise ValueError(tr("Выбери папку на выбранном USB-диске.")) from exc
+    if path.anchor:
+        raise ValueError(tr("Недопустимый путь на USB"))
+    validate_game_folder(path.parts)
+    return None if path == GAMES else path
+
+
+def validate_game_folder(parts):
+    if ".." in parts:
+        raise ValueError(tr("Недопустимый путь на USB"))
+    for part in parts:
+        safe_name(part)
+    if parts:
+        first = parts[0].casefold()
+        if first in (
+            "xmtrash",
+            "xmtransfer",
+            "profiles",
+            "saves",
+            "system volume information",
+            "$recycle.bin",
+        ) or (
+            first == "content"
+            and (
+                len(parts) < 2
+                or parts[1].casefold() not in ("games_freebot", "0000000000000000")
+            )
+        ):
+            raise ValueError(tr("Недопустимая папка Xbox"))
+
+
+def destination(volume, group, game_root=None):
+    if game_root is not None and group.key:
+        return game_root / group.files[-1].target.parent.relative_to(GAMES)
     # Resume older XEX installations in place, including interrupted copies.
     if volume and group.kind == tr("Игра XEX"):
         legacy = GAMES / group.title / "XEX"
@@ -470,8 +522,10 @@ def destination(volume, group):
     return group.files[-1].target.parent
 
 
-def inspect(volume, groups):
+def inspect(volume, groups, *, game_root=None):
     volume.check()
+    if game_root is not None:
+        game_root = game_directory(volume, str(game_root))
     seen = set()
     existing = []
     missing = []
@@ -491,7 +545,7 @@ def inspect(volume, groups):
                     group.media,
                 )
             )
-        folder = destination(volume, group)
+        folder = destination(volume, group, game_root)
         for entry in group.files:
             if folder != group.files[-1].target.parent:
                 relative = entry.target.relative_to(group.files[-1].target.parent)
@@ -504,7 +558,9 @@ def inspect(volume, groups):
                 raise ValueError(tr("Превышен размер файла FAT32"))
             if entry.part.path.is_relative_to(volume.root):
                 raise ValueError(tr("Источник находится на целевом USB"))
-            if check_path(volume, entry.target):
+            if check_path(
+                volume, entry.target, game_root=game_root if group.key else None
+            ):
                 if (volume.root / entry.target).stat().st_size != entry.part.size:
                     raise ValueError(
                         tr("Другой размер · {0}. Замена запрещена.", entry.target)
@@ -578,10 +634,19 @@ def open_in(folder, name, writing=False):
     return os.fdopen(fd, "wb" if writing else "rb")
 
 
-def install(volume, groups, progress=lambda *args: None, cancelled=lambda: False):
+def install(
+    volume,
+    groups,
+    progress=lambda *args: None,
+    cancelled=lambda: False,
+    *,
+    game_root=None,
+):
     if volume not in volumes():
         raise ValueError(tr("Переподключи выбранный USB-диск и обнови список."))
-    existing, missing, _ = inspect(volume, groups)
+    if game_root is not None:
+        game_root = game_directory(volume, str(game_root))
+    existing, missing, _ = inspect(volume, groups, game_root=game_root)
     covers = {}
     done = 0
     total = 2 * sum(e.part.size for e in existing + missing)
@@ -668,7 +733,9 @@ def install(volume, groups, progress=lambda *args: None, cancelled=lambda: False
 
     # Check every collision before writing anything. Leave launch headers last.
     headers = {
-        destination(volume, g) / g.files[-1].target.name: g.key for g in groups if g.key
+        destination(volume, g, game_root) / g.files[-1].target.name: g.key
+        for g in groups
+        if g.key
     }
     for copy, entries in (
         (False, existing),
@@ -676,7 +743,7 @@ def install(volume, groups, progress=lambda *args: None, cancelled=lambda: False
     ):
         for entry in entries:
             result = transfer(entry, copy)
-            if entry.target in headers:
+            if entry.target in headers and game_root is None:
                 covers[headers[entry.target]] = result
     volume.check()
     return len(missing), len(existing), covers

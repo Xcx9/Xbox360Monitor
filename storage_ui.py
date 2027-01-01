@@ -284,6 +284,16 @@ class Storage(QWidget):
         self.destination = QComboBox()
         self.destination.setAccessibleName(tr("Диск назначения"))
         bottom.addWidget(self.destination)
+        self.game_path = QLineEdit()
+        self.game_path.setAccessibleName(tr("Папка игр"))
+        self.game_path.setPlaceholderText(tr("Авто или Games/Racing"))
+        self.game_path.setClearButtonEnabled(True)
+        self.game_path.setToolTip(
+            tr(
+                "Папка GOD и XEX на выбранном диске Xbox. Нестандартные пути могут не отображаться после сканирования."
+            )
+        )
+        bottom.addWidget(self.game_path, 1)
         self.available = label("")
         bottom.addWidget(self.available, 1)
         self.copy = button(bottom, tr("Копировать"), lambda: self.start(False))
@@ -297,7 +307,9 @@ class Storage(QWidget):
         self.search.textChanged.connect(self.populate)
         self.group.currentIndexChanged.connect(self.populate)
         self.table.currentItemChanged.connect(self.selection)
+        self.destination.currentIndexChanged.connect(self.game_path.clear)
         self.destination.currentIndexChanged.connect(self.selection)
+        self.game_path.textChanged.connect(self.selection)
         self.map.selected.connect(
             lambda i: self.table.setCurrentItem(self.table.topLevelItem(i))
         )
@@ -370,6 +382,7 @@ class Storage(QWidget):
             self.filters,
             self.to,
             self.destination,
+            self.game_path,
             self.copy,
             self.move,
             self.available,
@@ -461,6 +474,9 @@ class Storage(QWidget):
         self.map.update()
         item = self.selected()
         disk = self.disks.get(self.destination.currentText())
+        self.game_path.setEnabled(
+            bool(item and disk and item.kind in ("GOD", "XEX") and not self.worker)
+        )
         ok = False
         self.available.setText(
             tr("Подключи второй диск")
@@ -476,7 +492,8 @@ class Storage(QWidget):
             info = item.issue or item.location
             if disk and not item.issue:
                 try:
-                    storage.target(item, disk.name)
+                    dest = storage.target(item, disk.name, self.game_path.text())
+                    info += "  →  " + dest.location
                     if self.source.currentIndex() == 2 and not disk.capacity:
                         info = tr(
                             "Нет данных XMBridge. Проверь связь и повтори сканирование или выбери «Только FTP»."
@@ -525,7 +542,8 @@ class Storage(QWidget):
         disk = self.disks.get(self.destination.currentText())
         if not item or not disk or self.worker:
             return
-        dest = storage.target(item, disk.name)
+        game_path = self.game_path.text()
+        dest = storage.target(item, disk.name, game_path)
         text = f"{item.name} · {item.kind} · {size_text(item.size)}\n{item.location}\n→ {dest.location}\n\n"
         text += (
             tr("Переносится только выбранный пакет. Сохранения останутся на месте.\n")
@@ -557,7 +575,11 @@ class Storage(QWidget):
             self.moving = move
             self.run(
                 "transfer",
-                partial(storage.transfer, bridge=disk.provider == "XMBridge"),
+                partial(
+                    storage.transfer,
+                    bridge=disk.provider == "XMBridge",
+                    game_path=game_path,
+                ),
                 self.main.maintenance.root,
                 item,
                 disk.name,
@@ -598,6 +620,7 @@ class Storage(QWidget):
             self.panel,
             self.filters,
             self.destination,
+            self.game_path,
             self.table,
             self.map,
         ):
@@ -626,6 +649,7 @@ class Storage(QWidget):
             self.panel,
             self.filters,
             self.destination,
+            self.game_path,
             self.table,
             self.map,
         ):

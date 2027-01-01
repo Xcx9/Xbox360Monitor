@@ -8,12 +8,17 @@ local hdd="Hdd1:\\Content\\0000000000000000\\"..title.."\\00007000\\"..pkg
 local temp="Game:\\User\\Scripts\\Utility\\XMStore\\"
 local data=dest..".data\\Data0000"
 local hash=string.rep("f",40)
+local selected = "Usb0:\\Content\\GAMES_FREEBOT\\"
+local dirs = {["Usb0:\\"]=true, ["Hdd1:\\"]=true}
 local confirm,corrupt,cancel=false,false,false
 local last=""
 local success="Установка завершена"
-local function exists(path) return path=="Usb0:\\Content\\GAMES_FREEBOT\\" or files[path]~=nil end
+local function exists(path) return dirs[path] or path=="Usb0:\\Content\\GAMES_FREEBOT\\" or files[path]~=nil end
 Script={
- ShowKeyboard=function() return {Canceled=false, Buffer="192.168.0.10"} end,
+ ShowKeyboard=function(_,prompt)
+    if prompt=="IPv4 компьютера" then return {Canceled=false, Buffer="192.168.0.10"} end
+    return {Canceled=not selected, Buffer=selected}
+ end,
  ShowMessageBox=function(_,msg,a,b)
     last=msg
     if b then assert(b=="Установить") end
@@ -27,7 +32,7 @@ Script={
  GetBasePath=function() return temp end, IsCanceled=function() return cancel end
 }
 FileSystem={
- FileExists=exists, CreateDirectory=function() assert(confirm) end,
+ FileExists=exists, CreateDirectory=function(p) assert(confirm) dirs[p]=true end,
  GetFileSize=function(p) return #files[p] end,
  DeleteFile=function(p) assert(p==temp.."xm-part.tmp" or p:sub(-4)==".tmp") files[p]=nil end,
  CopyFile=function(a,b,overwrite) assert(not overwrite and not files[b]) files[b]=files[a] return true end,
@@ -51,10 +56,12 @@ Http={
 main()
 assert(requests==0)
 confirm=true
+selected="Hdd1:\\Content\\0000000000000000\\"
 files[hdd]="existing"
 main()
 assert(requests==0 and files[hdd]=="existing")
 files[hdd]=nil
+selected="Usb0:\\Content\\GAMES_FREEBOT\\"
 cancel=true
 main()
 assert(requests==0)
@@ -72,3 +79,16 @@ files[dest]=nil
 files[data]=nil
 main()
 assert(requests==4 and files[data]=="payload" and last:find(success))
+
+for _,bad in ipairs({"Flash:\\Games", "Hdd1:\\..\\Games", "Usb0:\\XMTrash", "Usb0:\\Content\\E123", "Usb2:\\Games", false}) do
+    selected=bad
+    main()
+    assert(requests==4)
+end
+selected="Hdd1:/Games/Racing"
+dest="Hdd1:\\Games\\Racing\\"..title.."\\00007000\\"..pkg
+data=dest..".data\\Data0000"
+main()
+assert(requests==6 and files[dest]=="end" and files[data]=="payload")
+main()
+assert(requests==6)

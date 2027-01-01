@@ -131,6 +131,11 @@ def allowed(item):
 def recheck(ftp, settings, item, check=nothing):
     if not allowed(item):
         raise ValueError(tr("Этот путь доступен только для проверки."))
+    verify_contents(ftp, settings, item, check)
+
+
+def verify_contents(ftp, settings, item, check=nothing):
+    """Read-only comparison, including copies outside managed trash locations."""
     if item.kind == "GOD":
         key = item.roots[0].lower().removesuffix(".data")
         rows = listing(ftp, item.folder)

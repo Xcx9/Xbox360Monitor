@@ -135,6 +135,13 @@ class DownloadWindow(QDialog):
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
         dest.addWidget(self.destination, 1)
+        self.browse = button(tr("Выбрать папку…"), self.pick_folder)
+        self.browse.setToolTip(
+            tr(
+                "Выбранная папка добавится в магазин. Текущие загрузки останутся на месте."
+            )
+        )
+        dest.addWidget(self.browse)
         self.space = label("", "muted")
         dest.addWidget(self.space)
         self.destination.currentTextChanged.connect(self.show_space)
@@ -194,6 +201,29 @@ class DownloadWindow(QDialog):
         self.show()
         self.raise_()
         self.activateWindow()
+
+    def pick_folder(self):
+        chosen = QFileDialog.getExistingDirectory(
+            self, tr("Папка магазина"), self.destination.currentText()
+        )
+        if not chosen:
+            return
+        root = Path(chosen).resolve()
+        if root not in self.store.roots:
+            if self.store.worker or self.store.server:
+                self.error(
+                    tr(
+                        "Дождись завершения сканирования и останови раздачу перед добавлением папки."
+                    )
+                )
+                return
+            self.store.set_sources([*self.store.roots, root])
+            if root not in self.store.roots:
+                self.error(tr("Не удалось сохранить список папок на ПК."))
+                return
+        if self.destination.findText(str(root)) < 0:
+            self.destination.addItem(str(root))
+        self.destination.setCurrentText(str(root))
 
     def show_space(self):
         try:

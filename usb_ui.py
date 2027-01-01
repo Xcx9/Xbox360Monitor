@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QHBoxLayout,
+    QLineEdit,
     QProgressBar,
     QPushButton,
     QTreeWidgetItem,
@@ -40,10 +41,19 @@ def size(n):
 class Work(QThread):
     progress = Signal(object, object, str)
 
-    def __init__(self, source=None, extras=None, volume=None, groups=None, data=None):
+    def __init__(
+        self,
+        source=None,
+        extras=None,
+        volume=None,
+        groups=None,
+        data=None,
+        game_root=None,
+    ):
         super().__init__()
         self.source, self.extras = source, extras
         self.data = data
+        self.game_root = game_root
         self.volume, self.groups = volume, groups
         self.error = ""
         self.result = None
@@ -65,6 +75,7 @@ class Work(QThread):
                     self.groups,
                     self.progress.emit,
                     self.isInterruptionRequested,
+                    game_root=self.game_root,
                 )
             else:
                 plan = (
@@ -96,7 +107,7 @@ class UsbWindow(QDialog):
         self.folder.clicked.connect(self.pick)
         self.drive = QComboBox()
         self.drive.setPlaceholderText(tr("Подключи диск Xbox с FAT32"))
-        self.drive.currentIndexChanged.connect(self.summary)
+        self.drive.currentIndexChanged.connect(self.drive_changed)
         self.reload = QPushButton(tr("Обновить"))
         self.reload.clicked.connect(self.refresh)
         for text, combo, button in (
@@ -115,6 +126,26 @@ class UsbWindow(QDialog):
             button.setFixedWidth(150)
             row.addWidget(button)
             layout.addLayout(row)
+        row = QHBoxLayout()
+        caption = label(tr("Папка игр"), "muted")
+        caption.setFixedWidth(85)
+        row.addWidget(caption)
+        self.game_path = QLineEdit()
+        self.game_path.setAccessibleName(tr("Папка игр"))
+        self.game_path.setClearButtonEnabled(True)
+        self.game_path.setPlaceholderText(tr("По умолчанию · Content/GAMES_FREEBOT"))
+        self.game_path.setToolTip(
+            tr(
+                "Путь на USB для GOD и XEX, например Games/Racing. DLC и обновления останутся в стандартных папках."
+            )
+        )
+        self.game_path.textChanged.connect(self.summary)
+        row.addWidget(self.game_path, 1)
+        self.browse = QPushButton(tr("Выбрать папку…"))
+        self.browse.setFixedWidth(150)
+        self.browse.clicked.connect(self.pick_destination)
+        row.addWidget(self.browse)
+        layout.addLayout(row)
         self.table = tree([tr("Состав"), tr("Размер"), tr("Путь на USB")], [315, 105])
         self.table.empty_state(
             "files",
@@ -213,6 +244,18 @@ class UsbWindow(QDialog):
             self.source.blockSignals(False)
             self.refresh()
 
+    def drive_changed(self):
+        self.game_path.clear()
+        self.summary()
+
+    def pick_destination(self):
+        volume = self.drive.currentData()
+        if not volume:
+            return
+        path = QFileDialog.getExistingDirectory(self, tr("Папка игр"), str(volume.root))
+        if path:
+            self.game_path.setText(path)
+
     def refresh(self):
         if self.worker:
             return
@@ -242,6 +285,8 @@ class UsbWindow(QDialog):
             self.folder,
             self.drive,
             self.reload,
+            self.game_path,
+            self.browse,
             self.table,
             self.all,
             self.none,
@@ -277,6 +322,13 @@ class UsbWindow(QDialog):
             self.status.setText(
                 tr("Готово  ·  Новых файлов {0}  ·  Совпало {1}. ", copied, reused)
                 + (tr("Заданий на обложки — {0}. ", len(covers)) if covers else "")
+                + (
+                    tr(
+                        "Добавь выбранный путь в сканирование Aurora. Для обложек открой «Обложки». "
+                    )
+                    if job.game_root is not None
+                    else ""
+                )
                 + tr(
                     "Безопасно извлеки диск. После подключения к Xbox обнови список игр в Aurora."
                 )
@@ -292,10 +344,14 @@ class UsbWindow(QDialog):
             volumes.index(previous)
             if previous in volumes
             else 0
-            if len(volumes) == 1
+            if len(volumes) == 1 and volumes[0].prepared
             else -1
         )
         self.drive.blockSignals(False)
+        if previous != self.drive.currentData():
+            self.game_path.blockSignals(True)
+            self.game_path.clear()
+            self.game_path.blockSignals(False)
         self.table.blockSignals(True)
         for g in self.groups:
             entry = g.files[-1]
@@ -356,16 +412,27 @@ class UsbWindow(QDialog):
         self.start.setEnabled(False)
         self.bar.hide()
         volume = self.drive.currentData()
-        for index, group in enumerate(self.groups):
-            if group.kind == tr("Игра XEX"):
+        selected = self.selected()
+        can_choose = bool(volume and any(g.key for g in selected))
+        self.game_path.setEnabled(can_choose)
+        self.browse.setEnabled(can_choose)
+        self.game_root = None
+        try:
+            if can_choose:
+                self.game_root = usb.game_directory(volume, self.game_path.text())
+            for index, group in enumerate(self.groups):
+                if not group.key:
+                    continue
                 row = self.table.topLevelItem(index)
-                folder = usb.destination(volume, group)
+                folder = usb.destination(volume, group, self.game_root)
                 if row.text(2) != str(folder):
                     self.table.blockSignals(True)
                     row.setText(2, str(folder))
                     row.setToolTip(2, str(folder / group.files[-1].target.name))
                     self.table.blockSignals(False)
-        selected = self.selected()
+        except (ValueError, OSError) as exc:
+            self.status.setText(str(exc))
+            return
         amount = sum(g.size for g in selected)
         dlc = sum(g.kind == "DLC" for g in selected)
         total_dlc = sum(g.kind == "DLC" for g in self.groups)
@@ -383,7 +450,7 @@ class UsbWindow(QDialog):
             )
             return
         try:
-            old, new, needed = usb.inspect(volume, selected)
+            old, new, needed = usb.inspect(volume, selected, game_root=self.game_root)
             free = shutil.disk_usage(volume.root).free
             self.status.setText(
                 tr(
@@ -401,11 +468,22 @@ class UsbWindow(QDialog):
             self.status.setText(str(exc))
 
     def copy(self):
-        if not self.worker and self.drive.currentData() and self.selected():
+        if (
+            not self.worker
+            and self.start.isEnabled()
+            and self.drive.currentData()
+            and self.selected()
+        ):
             self.bar.setValue(0)
             self.bar.show()
             self.status.setText(tr("Повторная проверка диска…"))
-            self.run_job(Work(volume=self.drive.currentData(), groups=self.selected()))
+            self.run_job(
+                Work(
+                    volume=self.drive.currentData(),
+                    groups=self.selected(),
+                    game_root=self.game_root,
+                )
+            )
 
     def progress(self, done, total, msg):
         self.bar.setValue(done * 1000 // total)
