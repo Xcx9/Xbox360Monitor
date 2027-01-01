@@ -415,6 +415,100 @@ class Integration(unittest.TestCase):
         self.assertEqual(w.specs.packet.text(), "—")
         self.assertIsNone(w.files.worker)
 
+    def test_automatic_verification_queue_and_refresh(self):
+        from local_check import verify
+        from test_local_check import fixture
+
+        page = self.w.store
+        self.w.tabs.setCurrentWidget(page)
+        root = self.root.resolve()
+        _, part, _ = fixture(root)
+        self.assertTrue(page.auto_verify.isChecked())
+        with (
+            patch("store_ui.verify", wraps=verify) as hashed,
+            patch("store_ui.QFileDialog.getOpenFileName") as dialog,
+        ):
+            page.set_sources([root])
+            self.wait_for(lambda: page.ready and not page.worker and not page.auto_job)
+            self.assertEqual(page.view.topLevelItem(0).text(5), "Проверено")
+            page.watch.timeout.emit()
+            self.wait_for(lambda: not page.worker)
+            self.assertEqual(hashed.call_count, 1)
+            with part.open("r+b") as stream:
+                stream.write(b"bad")
+            os.utime(part, (120, 120))
+            page.watch.timeout.emit()
+            self.wait_for(lambda: not page.worker and not page.auto_job)
+            self.assertFalse(page.ready)
+            self.assertIn("Ошибок", page.view.topLevelItem(0).text(5))
+            page.watch.timeout.emit()
+            self.wait_for(lambda: not page.worker)
+            self.assertEqual(hashed.call_count, 2)
+            with part.open("r+b") as stream:
+                stream.write(bytes(3))
+            os.utime(part, (130, 130))
+            page.watch.timeout.emit()
+            self.wait_for(lambda: page.ready and not page.worker and not page.auto_job)
+            self.assertEqual(hashed.call_count, 3)
+            dialog.assert_not_called()
+
+    def test_auto_verification_pause_and_resume(self):
+        from threading import Event
+
+        from test_local_check import fixture
+
+        page = self.w.store
+        self.w.tabs.setCurrentWidget(page)
+        fixture(self.root)
+        started = Event()
+
+        def wait_until_cancelled(game, manifest, checks, report, cancelled):
+            started.set()
+            for _ in range(250):
+                if cancelled():
+                    raise InterruptedError()
+                time.sleep(0.01)
+            self.fail("verification did not stop")
+
+        with patch("store_ui.verify", side_effect=wait_until_cancelled):
+            page.set_sources([self.root])
+            self.wait_for(started.is_set)
+            self.assertFalse(page.verify.isEnabled())
+            self.assertTrue(page.to_usb.isEnabled())
+            page.auto_verify.click()
+            self.wait_for(lambda: not page.auto_job and not page.worker)
+            self.assertFalse((self.root / "local-checks.json").exists())
+            self.assertTrue(page.auto_off.exists())
+        page.auto_verify.click()
+        self.wait_for(lambda: not page.auto_job and not page.worker and page.ready)
+        self.assertEqual(page.view.topLevelItem(0).text(5), "Проверено")
+
+    def test_auto_xex_waits_for_manifest_and_stable_files(self):
+        from test_xex import make_xex
+
+        page = self.w.store
+        self.w.tabs.setCurrentWidget(page)
+        root = self.root.resolve() / "Games"
+        header, data = make_xex(root)
+        torrent = root / "example.torrent"
+        hidden = torrent.with_suffix(".later")
+        torrent.rename(hidden)
+        with patch("store_ui.QFileDialog.getOpenFileName") as dialog:
+            page.set_sources([root])
+            self.wait_for(lambda: not page.worker)
+            self.assertEqual(page.view.topLevelItem(0).text(5), "Ожидание")
+            for path in (header, data):
+                os.utime(path, (100, 100))
+            page.watch.timeout.emit()
+            self.wait_for(lambda: not page.worker)
+            self.assertFalse(page.auto_job)
+            self.assertEqual(page.view.topLevelItem(0).text(5), "Нужна сверка")
+            hidden.rename(torrent)
+            page.watch.timeout.emit()
+            self.wait_for(lambda: page.ready and not page.worker and not page.auto_job)
+            self.assertEqual(page.view.topLevelItem(0).text(5), "Проверено")
+            dialog.assert_not_called()
+
     def test_verify_external_in_store(self):
         from store import Part
         from test_local_check import fixture
@@ -423,6 +517,8 @@ class Integration(unittest.TestCase):
         self.w.tabs.setCurrentWidget(page)
         root = self.root.resolve()
         fixture(root)
+        page.auto_verify.click()
+        self.assertTrue(page.auto_off.exists())
         with patch.object(Part, "settled", return_value=False):
             page.set_sources([root])
             self.wait_for(lambda: not page.worker and not page.art.job)
@@ -441,6 +537,7 @@ class Integration(unittest.TestCase):
         self.w.tabs.setCurrentWidget(page)
         root = self.root.resolve() / "Games"
         make_xex(root)
+        page.auto_verify.click()
         page.set_sources([root])
         self.wait_for(lambda: not page.worker and not page.art.job)
         row = page.view.topLevelItem(0)

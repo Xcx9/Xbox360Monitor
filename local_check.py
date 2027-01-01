@@ -98,6 +98,9 @@ def locations(game):
     yield from list(header.parents)[:4]
     if os.name == "nt":
         app = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData/Local")
+        roaming = Path(os.environ.get("APPDATA") or Path.home() / "AppData/Roaming")
+        yield roaming / "uTorrent"
+        yield roaming / "BitTorrent"
         yield app / "transmission/torrents"
         yield app / "qBittorrent/BT_backup"
     else:
@@ -109,9 +112,10 @@ def locations(game):
             Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
             / "qBittorrent/BT_backup"
         )
+    yield Path.home() / "Downloads"
 
 
-def match(game, path):
+def metadata(path):
     if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_META:
         return None
     with path.open("rb") as stream:
@@ -120,6 +124,13 @@ def match(game, path):
         return None
     info = lt.torrent_info(raw)
     if not info.info_hashes().has_v1():
+        return None
+    return info
+
+
+def match(game, path):
+    info = metadata(path)
+    if info is None:
         return None
     files = info.files()
     header = game.parts[-1].path
@@ -163,6 +174,64 @@ def match(game, path):
         ):
             return info, root, option
     return None
+
+
+class ManifestIndex:
+    """Keep only candidate file names in memory between catalog scans."""
+
+    def __init__(self):
+        self.cache = {}
+
+    def candidates(self, folder, cancelled):
+        result = {}
+        if folder.is_symlink() or folder.is_junction():
+            return result
+        for path in folder.glob("*.torrent"):
+            if cancelled():
+                raise InterruptedError(tr("Сверка остановлена."))
+            try:
+                st = path.lstat()
+                stamp = (st.st_size, st.st_mtime_ns, st.st_ino)
+                previous, names = self.cache.get(path, (None, ()))
+                if previous != stamp:
+                    info = metadata(path)
+                    names = set()
+                    if info and 0 < info.num_files() <= 50000:
+                        files = info.files()
+                        for i in range(files.num_files()):
+                            name = Path(files.file_path(i))
+                            if (
+                                name.name.casefold() == "default.xex"
+                                or name.parent.name == "00007000"
+                            ):
+                                names.add(name.name.casefold())
+                    self.cache[path] = stamp, names
+                for name in names:
+                    result.setdefault(name, []).append(path)
+            except ERRORS + (IndexError,):
+                continue
+        return result
+
+    def lookup(self, game, roots, folders, cancelled):
+        header = game.parts[-1].path.name.casefold()
+        for folder in dict.fromkeys((*locations(game), *roots)):
+            if cancelled():
+                raise InterruptedError(tr("Сверка остановлена."))
+            if folder not in folders:
+                try:
+                    folders[folder] = self.candidates(folder, cancelled)
+                except InterruptedError:
+                    raise
+                except OSError:
+                    folders[folder] = {}
+            for path in folders[folder].get(header, ()):
+                try:
+                    found = match(game, path)
+                    if found and found[2].size == game.size:
+                        return path
+                except ERRORS + (IndexError,):
+                    continue
+        return None
 
 
 def find_manifest(game, selected=None, cancelled=lambda: False):

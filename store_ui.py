@@ -1,6 +1,7 @@
 """Local GOD/XEX catalog and a manually started, single-console GOD service."""
 
 import json
+import time
 from dataclasses import replace
 from ipaddress import IPv4Address
 from pathlib import Path
@@ -8,6 +9,7 @@ from pathlib import Path
 from PySide6.QtCore import QIODevice, QSaveFile, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QFrame,
@@ -23,9 +25,10 @@ from PySide6.QtWidgets import (
 from appearance import MINT, icon, label
 from download_ui import DownloadWindow
 from i18n import tr
-from local_check import Checks, find_manifest, verify
+from local_check import Checks, ManifestIndex, find_manifest, verify
 from review import tree
 from store import MAX_TITLES, PORT, StoreServer, XexPackage, package, scan
+from store_art import save
 from store_queue import ArtQueue
 from usb_ui import UsbWindow
 
@@ -33,12 +36,13 @@ from usb_ui import UsbWindow
 class VerifyGame(QThread):
     progress = Signal(str)
 
-    def __init__(self, game, root, selected=None):
+    def __init__(self, game, root, selected=None, *, automatic=False):
         super().__init__()
         self.game, self.root, self.selected = game, root, selected
         self.choose = False
         self.message = ""
         self.success = False
+        self.automatic = automatic
 
     def report(self, done, total, bad):
         self.progress.emit(
@@ -54,7 +58,10 @@ class VerifyGame(QThread):
 
     def run(self):
         try:
-            self.game = package(self.game.parts[-1].path)
+            current = package(self.game.parts[-1].path)
+            if self.automatic and current != self.game:
+                raise ValueError(tr("Файл изменился. Обнови список."))
+            self.game = current
             manifest = find_manifest(
                 self.game, self.selected, self.isInterruptionRequested
             )
@@ -88,11 +95,13 @@ class VerifyGame(QThread):
 
 
 class Scan(QThread):
-    def __init__(self, roots, tasks=(), data=None):
+    def __init__(self, roots, tasks=(), data=None, *, index=None):
         super().__init__()
         self.roots = roots
         self.data = data
         self.states = {}
+        self.index = index
+        self.queue = []
         self.tasks = [replace(t) for t in tasks if t.verified and t.root in roots]
         self.invalid = []
         self.ready = []
@@ -114,7 +123,11 @@ class Scan(QThread):
                 raise ValueError(tr("Слишком много игр в магазине"))
             games = sorted(merged.values(), key=lambda g: g.name.casefold())
             checks = Checks(self.data) if self.data else None
+            folders = {}
+            cutoff = time.time_ns() - 45_000_000_000
             for game in games:
+                if self.isInterruptionRequested():
+                    return
                 if game.key in verified:
                     status = (
                         tr("Проверено"),
@@ -122,6 +135,26 @@ class Scan(QThread):
                     )
                 else:
                     status = checks.status(game) if checks else None
+                    if self.index and (status is None or status[0] == tr("Повторить")):
+                        if all(p.identity[2] <= cutoff for p in game.parts):
+                            source = self.index.lookup(
+                                game, self.roots, folders, self.isInterruptionRequested
+                            )
+                            if source:
+                                self.queue.append((game, source))
+                                status = (
+                                    tr("В очереди"),
+                                    tr(
+                                        "Магазин автоматически сверит файлы с исходным .torrent."
+                                    ),
+                                )
+                        else:
+                            status = (
+                                tr("Ожидание"),
+                                tr(
+                                    "Автосверка начнётся через 45 секунд без изменений."
+                                ),
+                            )
                 if status is None:
                     status = game.readiness()
                 self.states[game.key] = status
@@ -129,6 +162,7 @@ class Scan(QThread):
                     self.ready.append(game)
             self.result = games, warnings
         except (ValueError, OSError, TypeError, KeyError) as exc:
+            self.queue.clear()
             self.ready = []
             self.states = {}
             self.result = ([], [str(exc)])
@@ -144,8 +178,14 @@ class Store(QWidget):
         self.art = ArtQueue(root, ip, library)
         self.watch = QTimer(self)
         self.watch.setInterval(15000)
-        self.watch.timeout.connect(lambda: self.rescan(background=True))
+        # A scan of a large drive may take longer than the timer interval.
+        # Only explicit changes should supersede a scan already in flight.
+        self.watch.timeout.connect(self.poll_sources)
         self.worker = self.server = None
+        self.auto_job = None
+        self.auto_retry = {}
+        self.manifests = ManifestIndex()
+        self.auto_off = Path(root) / "auto-verify.off"
         self.downloads = None
         self.usb = None
         self.rescan_pending = False
@@ -221,6 +261,15 @@ class Store(QWidget):
         self.search.textChanged.connect(self.filter_games)
         actions = QHBoxLayout()
         actions.addWidget(self.search, 1)
+        self.auto_verify = QCheckBox(tr("Автосверка"))
+        self.auto_verify.setToolTip(
+            tr(
+                "Проверять новые и изменённые игры по локальным .torrent без подключения к пирам."
+            )
+        )
+        self.auto_verify.setChecked(not self.auto_off.is_file())
+        self.auto_verify.clicked.connect(self.set_auto_verify)
+        actions.addWidget(self.auto_verify)
         actions.addWidget(self.verify)
         actions.addWidget(self.ftp)
         top.addLayout(actions)
@@ -249,6 +298,11 @@ class Store(QWidget):
             tr("Добавь папку с играми GOD (00007000) или XEX (default.xex)."),
         )
         top.addWidget(self.view, 1)
+        self.auto_progress = label("", "small")
+        self.auto_progress.setTextFormat(Qt.TextFormat.PlainText)
+        self.auto_progress.setWordWrap(True)
+        self.auto_progress.hide()
+        top.addWidget(self.auto_progress)
         self.notice = label("", "muted")
         self.notice.setWordWrap(True)
         self.notice.setTextFormat(Qt.TextFormat.PlainText)
@@ -291,7 +345,75 @@ class Store(QWidget):
         self.detail.setText(text)
         self.detail.setVisible(bool(text))
 
+    def poll_sources(self):
+        if not self.worker and not self.art.closing:
+            self.rescan(background=True)
+
+    def set_auto_verify(self, enabled):
+        try:
+            if enabled:
+                self.auto_off.unlink(missing_ok=True)
+            else:
+                save(self.auto_off, b"")
+        except OSError:
+            self.auto_verify.setChecked(not enabled)
+            self.notice.setText(tr("Не удалось сохранить настройку автосверки."))
+            return
+        self.auto_retry.clear()
+        self.manifests = ManifestIndex()
+        if not enabled:
+            if self.auto_job:
+                self.auto_job.requestInterruption()
+            self.auto_progress.hide()
+        self.rescan(background=True)
+
+    def start_next(self, queue):
+        if not self.auto_verify.isChecked() or self.auto_job or self.art.closing:
+            return
+        if self.usb and self.usb.worker:
+            return
+        now = time.monotonic()
+        self.auto_retry = {
+            g: t for g, t in self.auto_retry.items() if t > now and g in self.games
+        }
+        for game, source in queue:
+            if game in self.auto_retry or any(
+                game.parts[-1].path.is_relative_to(task.folder)
+                for task in self.downloads.queue.tasks.values()
+            ):
+                continue
+            self.auto_job = VerifyGame(
+                game, self.settings.parent, source, automatic=True
+            )
+            self.auto_progress.setText(tr("Автосверка · {0}", game.name))
+            self.auto_progress.show()
+            self.auto_job.progress.connect(self.auto_progress.setText)
+            self.auto_job.finished.connect(self.auto_finished)
+            self.auto_job.start(QThread.Priority.LowPriority)
+            break
+        self.controls()
+
+    def auto_finished(self):
+        job = self.auto_job
+        self.auto_job = None
+        job.deleteLater()
+        if (
+            self.auto_verify.isChecked()
+            and not job.success
+            and job.message
+            and job.game in self.games
+        ):
+            self.auto_retry[job.game] = time.monotonic() + 300
+            self.auto_progress.setText(job.message)
+        else:
+            self.auto_progress.hide()
+        self.controls()
+        if self.auto_verify.isChecked() and self.watch.isActive() and self.roots:
+            self.rescan(background=True)
+
     def verify_game(self, checked=False, *, game=None, selected=None):
+        if self.auto_job:
+            return
         if isinstance(self.worker, VerifyGame):
             self.worker.requestInterruption()
             return
@@ -449,6 +571,8 @@ class Store(QWidget):
             self.notice.setText(tr("Не удалось сохранить список папок на ПК."))
             return
         self.roots = paths
+        if self.auto_job:
+            self.auto_job.requestInterruption()
         self.fill_sources()
         self.rescan()
 
@@ -473,7 +597,8 @@ class Store(QWidget):
         checking = isinstance(self.worker, VerifyGame)
         self.verify.setText(tr("Остановить") if checking else tr("Проверить"))
         self.verify.setEnabled(
-            checking or (available and self.current_game() is not None)
+            checking
+            or (available and not self.auto_job and self.current_game() is not None)
         )
         self.to_usb.setEnabled(not checking)
         self.instructions.setVisible(bool(self.server))
@@ -497,6 +622,7 @@ class Store(QWidget):
         if not self.roots:
             self.games = []
             self.ready = []
+            self.auto_progress.hide()
             self.art.refresh([])
             if background:
                 return
@@ -510,7 +636,10 @@ class Store(QWidget):
             self.controls()
             return
         self.worker = Scan(
-            list(self.roots), self.downloads.queue.tasks.values(), self.settings.parent
+            list(self.roots),
+            self.downloads.queue.tasks.values(),
+            self.settings.parent,
+            index=self.manifests if self.auto_verify.isChecked() else None,
         )
         self.worker.background = background
         self.controls()
@@ -524,6 +653,8 @@ class Store(QWidget):
         self.worker = None
         games, warnings = job.result
         job.deleteLater()
+        if not self.watch.isActive():
+            return
         if self.rescan_pending:
             self.rescan_pending = False
             self.rescan(background=job.background)
@@ -545,11 +676,22 @@ class Store(QWidget):
         self.art.refresh(self.games, manual=not job.background, extra=extra)
         if self.server and changed:
             self.server.publish(self.ready)
+        self.start_next(job.queue)
         if job.background and not changed and not warnings:
             self.controls()
             return
         self.render()
-        if warnings:
+        if job.queue and self.auto_verify.isChecked():
+            self.notice.setText(
+                tr(
+                    "Готово · {0} из {1}. В очереди автосверки · {2}.",
+                    len(self.ready),
+                    len(self.games),
+                    len(job.queue),
+                )
+                + (" " + tr("Пропущено ") + str(len(warnings)) if warnings else "")
+            )
+        elif warnings:
             self.notice.setText(
                 tr("Пропущено ") + str(len(warnings)) + " · " + warnings[0]
             )

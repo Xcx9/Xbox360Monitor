@@ -19,7 +19,7 @@ from urllib.request import HTTPRedirectHandler, build_opener
 
 from console_config import data_dir
 
-VERSION = "0.2.4"
+VERSION = "0.2.5"
 REPO = "Xcx9/Xbox360Monitor"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
 ASSET = "Xbox360Monitor-Windows-x64.zip"

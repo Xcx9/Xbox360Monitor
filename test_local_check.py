@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import libtorrent as lt
 
-from local_check import Checks, find_manifest, verify
+from local_check import Checks, ManifestIndex, find_manifest, verify
 from store import Part, scan
 from store_ui import Scan
 from test_store import make_game
@@ -88,6 +88,24 @@ class LocalChecks(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify(self.game, self.manifest, Checks(self.data), progress=change)
         self.assertFalse(Checks(self.data).path.exists())
+
+    def test_client_index_handles_missing_invalid_and_new_torrents(self):
+        client = self.root / "uTorrent"
+        client.mkdir()
+        source = client / "random-name.torrent"
+        self.path.rename(source)
+        (client / "broken.torrent").write_bytes(b"bad")
+        index = ManifestIndex()
+        with patch("local_check.locations", return_value=[client]):
+
+            def lookup():
+                return index.lookup(self.game, [], {}, lambda: False)
+
+            self.assertEqual(lookup(), source)
+            source.unlink()
+            self.assertIsNone(lookup())
+            source.write_bytes(b"bad")
+            self.assertIsNone(lookup())
 
     def test_no_matching_metadata(self):
         self.assertIsNone(find_manifest(self.game, self.root / "missing.torrent"))

@@ -1,4 +1,11 @@
 {
+  "Готово · {0} из {1}. В очереди автосверки · {2}.": "Ready · {0} of {1}. Auto-verification queue · {2}.",
+  "Автосверка": "Auto-verify",
+  "Автосверка · {0}": "Auto-verifying · {0}",
+  "Не удалось сохранить настройку автосверки.": "Could not save the auto-verification setting.",
+  "Проверять новые и изменённые игры по локальным .torrent без подключения к пирам.": "Check new and changed games against local .torrent files without connecting to peers.",
+  "Автосверка начнётся через 45 секунд без изменений.": "Auto-verification starts after 45 seconds without changes.",
+  "Магазин автоматически сверит файлы с исходным .torrent.": "The store will automatically check these files against their original .torrent.",
   "Xbox 360 Monitor · Последняя версия на GitHub": "Xbox 360 Monitor · Latest version on GitHub",
   "Автовосстановление · проверено {0}": "Automatic repair · checked {0}",
   "Автоматически восстанавливать повреждённые обложки на этой Xbox": "Automatically repair damaged covers on this Xbox",

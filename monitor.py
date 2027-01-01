@@ -1216,7 +1216,14 @@ class Window(QWidget):
             event.ignore()
             return
         self.store.art.closing = False
+        if self.store.auto_job:
+            self.store.watch.stop()
+            self.store.auto_job.requestInterruption()
+            self.store.auto_job.finished.connect(self.close)
+            event.ignore()
+            return
         if self.store.worker:
+            self.store.watch.stop()
             self.store.worker.requestInterruption()
             self.store.worker.finished.connect(self.close)
             event.ignore()
