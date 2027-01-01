@@ -6,8 +6,7 @@ import sys
 from pathlib import Path
 
 
-def prepare(folder, base):
-    plugin = (folder / "XMBridge.xex").read_bytes()
+def validate(plugin, base):
     magic, flags, offset, _, security, count = struct.unpack_from(">4s5I", plugin)
     if (
         magic != b"XEX2"
@@ -25,6 +24,12 @@ def prepare(folder, base):
         raise ValueError("Image outside expected base range")
     if not 0x91429000 <= base or base & 4095 or image_size > 0x20000:
         raise ValueError("Unexpected plugin size or alignment")
+    return entry, image_size
+
+
+def prepare(folder, base):
+    plugin = (folder / "XMBridge.xex").read_bytes()
+    entry, image_size = validate(plugin, base)
     (folder / "request.bin").write_bytes(b"XMQ1" + bytes(16))
     (folder / "status.bin").write_bytes(b"XMR1" + bytes(132))
     print(f"XMBridge · base {base:#x} · entry {entry:#x} · image {image_size} bytes")

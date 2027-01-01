@@ -38,6 +38,7 @@ MINT = "#70edb0"
 PATHS = {
     "search": "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6",
     "back": "M10 5l-7 7 7 7 M4 12h17",
+    "plugins": "M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0zM12 18v4",
     "settings": "M3 6h4m4 0h10M3 18h10m4 0h4M9 3v6M15 15v6M3 12h18",
     "refresh": "M21 10a9 9 0 0 0-16-4L3 9 M3 4v5h5 M3 14a9 9 0 0 0 16 4l2-3 M21 20v-5h-5",
     "play": "M6 4l14 8-14 8Z",
@@ -139,6 +140,7 @@ class Sidebar(QFrame):
             7: tr("Параметры Xbox, адрес и настройка UDP"),
             8: tr("Игры из каталога Aurora"),
             9: tr("Установка с ПК, загрузки и USB"),
+            13: tr("Установка и проверка XMStore и XMBridge"),
             12: tr("Место на дисках, копирование и перенос игр"),
             11: tr("Проверка, удаление игр, DLC, TU и корзина"),
             1: tr("Настройка FTP и просмотр файлов на Xbox"),
@@ -150,7 +152,7 @@ class Sidebar(QFrame):
             10: tr("Скины, фоны и видео"),
         }
         for header, pages in [
-            (tr("КОНСОЛЬ"), [(0, "monitor"), (7, "console"), (10, "themes")]),
+            (tr("КОНСОЛЬ"), [(0, "monitor"), (7, "console"), (10, "themes"), (13, "plugins")]),
             (
                 tr("ИГРЫ И ФАЙЛЫ"),
                 [
