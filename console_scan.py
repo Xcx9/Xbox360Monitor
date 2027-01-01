@@ -23,6 +23,8 @@ TAG = re.compile(r".+ \[([a-fA-F0-9]{8})\]")
 TYPES = {"00007000": "GOD", "00000002": "DLC", "000B0000": "TU", "000D0000": "XBLA"}
 PUBLIC = "0" * 16
 LIMIT = 50000
+MAX_GAME_DEPTH = 6
+SKIP_FOLDERS = {"xmtrash", "xmtransfer", "profiles", "saves", "00000001"}
 CHANGED = tr("Состав изменился. Повтори сканирование.")
 UNKNOWN = {"00000000", "FFFFFFFF", ""}
 
@@ -357,17 +359,47 @@ def scan(settings, progress=nothing, check=nothing):
             except (ftplib.error_perm, ValueError) as exc:
                 report((*parent, names[0]), exc)
 
-        def xex(parent, name, title=""):
-            rows = read((*parent, name))
+        def discover(parent, name, title="", depth=1, *, required=False, public=False):
+            # A category or a disc may sit between Games and the launch folder.
+            if name.casefold() in SKIP_FOLDERS:
+                return False
+            path = (*parent, name)
+            rows = read(path)
             launch = rows.get("default.xex")
-            if launch and launch[1] >= 0 or title:
-                collect(
-                    title,
-                    "XEX",
-                    parent,
-                    [name],
-                    name + "/" + launch[0] if launch and launch[1] >= 0 else "",
+            package_id = name.upper() if good_id(name) else title
+            # A title directory may also contain DLC or TU. Never claim these
+            # as part of a loose XEX tree or count their sizes twice.
+            mixed = package_id and any(
+                key.upper() in TYPES and size == -1 for key, (_, size) in rows.items()
+            )
+            if launch and launch[1] >= 0 and not mixed:
+                collect(title, "XEX", parent, [name], name + "/" + launch[0])
+                return True
+
+            found = False
+            for key, (child, size) in rows.items():
+                if size != -1:
+                    continue
+                kind = TYPES.get(key.upper())
+                if kind and package_id:
+                    packages((*path, child), package_id, kind)
+                    found = True
+                    continue
+                if public and key != "xex":
+                    continue
+                if depth >= MAX_GAME_DEPTH or key.endswith(".data"):
+                    continue
+                managed = (
+                    key == "xex"
+                    and len(path) == 4
+                    and path[2].upper() == "GAMES_FREEBOT"
+                    and good_id(name)
                 )
+                if discover(path, child, title, depth + 1, required=managed):
+                    found = True
+            if required and not found:
+                collect(title, "XEX", parent, [name], "")
+            return found
 
         def packages(parent, title, kind):
             rows = read(parent)
@@ -401,10 +433,15 @@ def scan(settings, progress=nothing, check=nothing):
             for top, size in read((drive,)).values():
                 if size != -1:
                     continue
-                if top.lower() == "games":
+                if top.lower() in (
+                    "games",
+                    "games_freebot",
+                    "xbox360 games",
+                    "xbox 360 games",
+                ):
                     for name, s in read((drive, top)).values():
                         if s == -1:
-                            xex((drive, top), name)
+                            discover((drive, top), name)
                 if top.lower() != "content":
                     continue
                 for base, s in read((drive, top)).values():
@@ -415,21 +452,17 @@ def scan(settings, progress=nothing, check=nothing):
                         if s != -1:
                             continue
                         if good_id(entry):
-                            for folder, size in read((*parent, entry)).values():
-                                kind = TYPES.get(folder.upper())
-                                if size == -1 and kind:
-                                    packages(
-                                        (*parent, entry, folder), entry.upper(), kind
-                                    )
-                                elif (
-                                    size == -1
-                                    and folder.upper() == "XEX"
-                                    and base != PUBLIC
-                                ):
-                                    xex((*parent, entry), folder, entry.upper())
+                            discover(
+                                parent, entry, entry.upper(), public=base == PUBLIC
+                            )
                         elif base != PUBLIC:
                             tagged = TAG.fullmatch(entry)
-                            xex(parent, entry, tagged[1].upper() if tagged else "")
+                            discover(
+                                parent,
+                                entry,
+                                tagged[1].upper() if tagged else "",
+                                required=bool(tagged),
+                            )
         check()
         try:
             catalog = catalog_paths(ftp)

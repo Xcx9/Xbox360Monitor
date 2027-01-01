@@ -138,7 +138,12 @@ def run():
         "--ftp-config", type=Path, help=tr("локальный файл с параметрами FTP")
     )
     parser.add_argument("--smoke-test", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--expect-version", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    from monitor_updates import VERSION, redirect
+
+    if args.expect_version and args.expect_version != VERSION:
+        return 1
     if args.smoke_test:
         from monitor import smoke_test
 
@@ -161,6 +166,8 @@ def run():
             parser.error(tr("--test требует --ftp-config"))
         for row in request(settings, ()):
             print(row[0])
+        return 0
+    if not args.udp_only and redirect(sys.argv[1:]):
         return 0
     from monitor import main
 
