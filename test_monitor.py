@@ -964,7 +964,7 @@ class Integration(unittest.TestCase):
         from store_art import EMPTY, prepare
         from store_queue import ArtQueue
 
-        folder, settings = self.start_ftp()
+        folder, settings = self.start_ftp(writable=True)
         data = folder.parent / "Game/Data"
         (data / "Databases").mkdir(parents=True)
         db = sqlite3.connect(data / "Databases/content.db")
@@ -990,10 +990,17 @@ class Integration(unittest.TestCase):
         self.wait_for(lambda: not art.check)
         self.assertEqual(cover.read_bytes(), EMPTY)
         self.assertEqual(dialog.rows["545407D8"].text(3), "Пустая обложка")
-        cover.write_bytes((local / "aurora/545407D8.asset").read_bytes())
+        dialog.repair.click()
+        self.wait_for(lambda: not art.check)
+        asset = local / "aurora/545407D8.asset"
+        self.assertEqual(cover.read_bytes(), asset.read_bytes(), dialog.message.text())
+        self.assertEqual(dialog.rows["545407D8"].text(3), "Передана на Xbox")
+        asset.unlink()
+        (local / "545407D8-full.jpg").unlink()
+        (local / "545407D8.jpg").unlink()
         dialog.verify.click()
         self.wait_for(lambda: not art.check)
-        self.assertEqual(dialog.rows["545407D8"].text(3), "Совпадает с ПК")
+        self.assertEqual(dialog.rows["545407D8"].text(3), "Уже есть на Xbox")
         self.assertFalse(art.pending)
         self.assertIsNone(self.w.files.worker)
         restored = ArtQueue(self.root, LOCAL, self.w.library)
