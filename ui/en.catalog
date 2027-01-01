@@ -1298,7 +1298,6 @@
   "Неполная обложка": "Incomplete cover",
   "Файл оборван или не содержит изображения. Нажми «Загрузить и восстановить».": "The file is truncated or contains no image. Click Download and repair.",
   "Другой формат · пропущено": "Unknown format · skipped",
-  "Не удалось подтвердить формат. Исходная обложка сохранена.": "Could not verify the format. The original cover was preserved.",
   "Проверено игр · {0}   Загружено на Xbox · {1}": "Games checked · {0}   Uploaded to Xbox · {1}",
   "Папка игр": "Games folder",
   "По умолчанию · Content/GAMES_FREEBOT": "Default · Content/GAMES_FREEBOT",
@@ -1355,5 +1354,10 @@
   "Ошибка проверки.": "Check failed.",
   "Установить / обновить": "Install / update",
   "Плагины": "Plugins",
-  "Установка и проверка XMStore и XMBridge": "Install and check XMStore and XMBridge"
+  "Установка и проверка XMStore и XMBridge": "Install and check XMStore and XMBridge",
+  "Неизвестный формат файла обложки Aurora. Если изображение повреждено, нажми «Заменить обложку».": "Unknown Aurora cover file format. If the image is damaged, click Replace cover.",
+  "Заменить обложку…": "Replace cover…",
+  "Заменить обложку": "Replace cover",
+  "Заменить обложку «{0}» ({1}) на Xbox? Даже если файл исправен, он будет заменён. Копия исходника сохранится на ПК в cover-backups.": "Replace the cover of “{0}” ({1}) on Xbox? This will replace even a healthy file. The original will be backed up on the PC in cover-backups.",
+  "Формат обложки неизвестен": "Unknown cover format"
 }

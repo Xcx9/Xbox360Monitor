@@ -1657,6 +1657,36 @@ class Integration(unittest.TestCase):
         Image.new("RGB", (900, 600), "blue").save(local / "415608CB-full.jpg")
         return game, db, dest, cover, settings
 
+    def test_replace_one_unknown_xex_cover_after_confirmation(self):
+        game, db, _, cover, _ = self.xex_fixture()
+        db.execute("UPDATE ContentItems SET TitleId=0x545407D8 WHERE Id=56")
+        db.commit()
+        old = b"unknown cover bytes"
+        cover.write_bytes(old)
+        other = cover.parent.parent / "545407D8_00000038/GC545407D8.asset"
+        other.parent.mkdir()
+        other.write_bytes(b"untouched")
+        art = self.w.store.art
+        dialog = self.w.cover_window
+        dialog.present()
+        dialog.repair.click()
+        self.wait_for(lambda: not art.check)
+        self.assertEqual(cover.read_bytes(), old)
+        row = dialog.rows[game.title_id]
+        self.assertEqual(row.text(3), "Формат обложки неизвестен")
+        dialog.view.setCurrentItem(row)
+        with patch("cover_ui.confirm", return_value=False):
+            dialog.replace_button.click()
+            self.assertIsNone(art.check)
+        with patch("cover_ui.confirm", return_value=True):
+            dialog.replace_button.click()
+        self.wait_for(lambda: not art.check)
+        self.assertEqual(cover.read_bytes(), (self.root / "covers/aurora/415608CB.asset").read_bytes())
+        backups = self.root / "cover-backups" / LOCAL
+        self.assertEqual(next(backups.glob("415608CB_00000039-*.asset")).read_bytes(), old)
+        self.assertEqual(other.read_bytes(), b"untouched")
+        self.assertEqual(art.console_titles, {"415608CB", "545407D8"})
+
     def test_xex_discovery_and_send_without_pc_game(self):
         from store_art import EMPTY
 

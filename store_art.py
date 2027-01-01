@@ -204,14 +204,16 @@ def inspect_cover(ftp, name):
     return bytes(data)
 
 
-def sync_cover(ftp, root, ip, title, idx, repair, online, cancelled):
+def sync_cover(ftp, root, ip, title, idx, repair, online, cancelled, *, replace=False):
     folder = f"{title}_{idx:08X}"
     path = "/Game/Data/GameData/" + folder
     name = f"GC{title}.asset"
     ftp.cwd(path)
     old = inspect_cover(ftp, name)
     state = cover_state(old)
-    if not repair or state not in (tr("Пустая обложка"), tr("Неполная обложка")):
+    if not repair or (not replace and state not in (
+        tr("Пустая обложка"), tr("Неполная обложка")
+    )):
         return state
     if cancelled():
         return state
@@ -278,8 +280,14 @@ def check_covers(
     repair=False,
     online=False,
     names=None,
+    replacement=None,
 ):
     """None selects Aurora inventory. Explicit title lists retain legacy read-only checks."""
+    if replacement is not None and (
+        not repair or titles is not None or not re.fullmatch(r"[0-9A-F]{8}", replacement)
+        or replacement in ("00000000", "FFFFFFFF") or replacement.startswith("FFFE")
+    ):
+        raise ValueError(tr("Неверный Title ID"))
     console = titles is None
     entries = {}
     with connection(settings) as ftp:
@@ -337,6 +345,8 @@ def check_covers(
                             and label.strip()
                         ):
                             names[f"{tid & 0xFFFFFFFF:08X}"] = label.strip()[:180]
+        if replacement is not None:
+            titles = [replacement]
         for title in titles:
             if cancelled():
                 return
@@ -350,7 +360,8 @@ def check_covers(
             if console:
                 try:
                     state = sync_cover(
-                        ftp, root, settings[0], title, idx, repair, online, cancelled
+                        ftp, root, settings[0], title, idx, repair, online, cancelled,
+                        replace=title == replacement,
                     )
                 except (ValueError, ftplib.error_perm):
                     state = tr("Файл не прочитан")

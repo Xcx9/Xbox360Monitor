@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 
 from appearance import MINT, icon, label
 from chart import stamp
+from console_ui import confirm
 from i18n import tr
 from review import tree
 from store import XexPackage
@@ -69,8 +70,8 @@ HELP = {
     tr("Неполная обложка"): tr(
         "Файл оборван или не содержит изображения. Нажми «Загрузить и восстановить»."
     ),
-    tr("Другой формат · пропущено"): tr(
-        "Не удалось подтвердить формат. Исходная обложка сохранена."
+    tr("Формат обложки неизвестен"): tr(
+        "Неизвестный формат файла обложки Aurora. Если изображение повреждено, нажми «Заменить обложку»."
     ),
     tr("Пустая обложка"): tr(
         "При последней сверке на Xbox была стандартная пустая картинка."
@@ -293,6 +294,9 @@ class CoverWindow(QDialog):
         )
         self.repair.clicked.connect(lambda: self.art.verify(repair=True))
         line.addWidget(self.repair)
+        self.replace_button = QPushButton(tr("Заменить обложку…"))
+        self.replace_button.clicked.connect(self.replace_selected)
+        line.addWidget(self.replace_button)
         self.send_xex = QPushButton(tr("Отправить обложку XEX"))
         self.send_xex.setObjectName("primary")
         self.send_xex.setToolTip(
@@ -376,6 +380,17 @@ class CoverWindow(QDialog):
             return next(iter(local.items()))
         return None
 
+    def replace_selected(self):
+        title = self.selected()
+        if not title or self.art.check or self.art.job:
+            return
+        if confirm(
+            self, tr("Заменить обложку"),
+            tr("Заменить обложку «{0}» ({1}) на Xbox? Даже если файл исправен, он будет заменён. Копия исходника сохранится на ПК в cover-backups.",
+               self.rows[title].text(0), title),
+        ) and not self.art.check and not self.art.job:
+            self.art.verify(repair=True, replacement=title)
+
     def send_selected(self):
         source = self.xex_source(self.selected())
         if source:
@@ -383,6 +398,10 @@ class CoverWindow(QDialog):
 
     def details(self):
         title = self.selected()
+        self.replace_button.setEnabled(bool(
+            title and self.art.console_titles and title in self.art.console_titles
+            and not self.art.job and not self.art.check
+        ))
         info = self.states.get(title)
         source = self.xex_source(title)
         offer = bool(info and source and not self.art.job and not self.art.check)
@@ -458,6 +477,8 @@ class CoverWindow(QDialog):
                     else tr("Не проверено"),
                 ),
             )
+            if last == tr("Другой формат · пропущено"):
+                last = tr("Формат обложки неизвестен")
             info = describe_cover(art, title, keys, last)
             if art.console_titles is not None and not keys and last in HELP:
                 info = (last, MINT if last in COMPLETE else AMBER, HELP[last], False)
